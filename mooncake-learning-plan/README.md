@@ -17,6 +17,8 @@
 
 若要先搞清 vLLM 插件契约本身（7 个 abstract 方法、Scheduler/Worker 分工、自己挂一个 NoOp），先读 [KV Connector V1](../kv-connector-v1/README.md)，再进入本计划的阶段 3。
 
+按 vLLM-Ascend `v0.34.0rc1` 把这些材料和 Connector 源码收成一条笔记：[Mooncake KV Connector 源码学习笔记](../mooncake-kv-connector/README.md)。本计划阶段 3 写的是 Mooncake 仓库里的 Prefill WRITE，不要和那份笔记里的 Pull 路径合成一条调用链。
+
 每个阶段的「要看的内容 / 要掌握的知识 / 关键代码 / 自测题」在 `plan/` 里：
 
 | 阶段 | 时长 | 文档 |
