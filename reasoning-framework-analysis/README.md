@@ -9,6 +9,7 @@
 - [Mooncake 功能学习计划](../mooncake-learning-plan/README.md)
 - [vLLM KV Connector V1](../kv-connector-v1/README.md)
 - [Mooncake KV Connector 源码学习笔记](../mooncake-kv-connector/README.md)
+- [vLLM-Ascend 0.30 上测 Mooncake](../vllm-ascend-0.30-mooncake-test/README.md)
 
 ---
 
