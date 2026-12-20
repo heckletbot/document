@@ -1,6 +1,6 @@
 # Agent 系统架构与工程实践文档
 
-> 当前进度：第 1 章（Agent 系统概要）已完成正文；第 2–5 章仍为草稿骨架，后续逐章完成。全文维持在这一份文件内。
+> 当前进度：第 1 章（Agent 系统概要）、第 2 章（最小循环）已完成正文；第 3–5 章仍为草稿骨架，后续逐章完成。全文维持在这一份文件内。
 
 默认写作约定：
 
@@ -146,71 +146,82 @@ Agent 系统的评价核心在于检验多轮交互后的任务完成度与轨�
 
 ## 2. 最小循环
 
-### 本章要回答的问题
+本章聚焦单次任务执行内部的最小决策闭环（Inner Loop），讨论推理与行动的交错机制、外部动作空间与接口设计、超越单链贪心的搜索扩展，以及内循环的终止与退化模式。
 
-1. 一个 Agent 最少要循环哪些步骤，才构成持续决策？
-2. 思考、行动、观察如何交错？
-3. 工具调用在循环里处于什么位置？
-4. 什么时候必须从单链循环升级到搜索？
+### 2.1 推理—行动闭环与状态转移
 
-### 建议写入的核心论点
+将大语言模型用于多步求解的起点是思维链（Chain-of-Thought, CoT）：通过在自然语言空间 $\mathcal{L}$ 内生成显式中间推理步骤，模型可将复杂问题分解为序列化计算，且该能力在约 100B 参数量级涌现（PaLM-540B 仅凭 8 条示例即在 GSM8K 上达到当时最优）（Wei et al., NeurIPS 2022）。然而，CoT 始终运行在封闭文本流中，缺乏与外部环境的交互，导致事实幻觉与推理偏差沿链条累积传播；相对地，仅输出外部动作的 Act-only 范式虽能直接操作环境，却因缺少内部推理轨迹而难以完成子目标分解、状态跟踪与异常处理（Yao et al., ICLR 2023）。
 
-**论点 1. 最小循环是：根据当前状态做决策，执行动作，吸收观察，更新状态，直到终止。**
+ReAct 将两者统一为交错闭环：给定任务目标 $g$ 与初始观察 $o_0$，智能体在每一步 $t$ 依据当前轨迹上下文 $c_t = (o_0, \hat{a}_1, o_1, \dots, \hat{a}_{t-1}, o_{t-1})$，从扩展动作空间 $\hat{\mathcal{A}} = \mathcal{A} \cup \mathcal{L}$ 中采样动作 $\hat{a}_t \sim \pi_\theta(\cdot \mid c_t, g)$（Yao et al., ICLR 2023）。当 $\hat{a}_t \in \mathcal{L}$ 时，模型仅更新内部上下文 $c_{t+1} = (c_t, \hat{a}_t)$；当 $\hat{a}_t \in \mathcal{A}$ 时，环境执行该动作并返回观察 $o_t = \mathcal{E}(s_t, \hat{a}_t)$，上下文更新为 $c_{t+1} = (c_t, \hat{a}_t, o_t)$。依据任务性质，推理与行动的交错频率可分为两种模式：
 
-Chain-of-Thought 说明，把中间推理步骤写出来，能显著提升复杂推理（Wei et al., NeurIPS 2022）。纯思维链停留在文本内部，错误容易沿推理链传播。ReAct 把推理轨迹与任务动作交错：推理帮助归纳、跟踪、更新计划并处理异常；行动则从知识库或环境取回新信息（Yao et al., ICLR 2023）。本稿把「最小循环」定义为 ReAct 式闭环：在中间推理之外，还要执行动作并吸收观察。
+- **密集交错（Dense Thought）**：适用于知识检索与推理主导的任务（如 HotpotQA、FEVER），每一步严格交替「思考—行动—观察」。在 FEVER 上，ReAct（60.9%）优于纯 CoT（56.3%）；在 HotpotQA 上，将 ReAct 的外部接地与 CoT-SC 的内部推理结合，仅需 3–5 次采样即可达到 21 次采样 CoT-SC 的水平（Yao et al., ICLR 2023）。
+- **稀疏异步（Sparse / Asynchronous Thought）**：适用于长步数决策任务（如 ALFWorld、WebShop），由模型自主决定何时插入高层子目标规划与状态核对。在 ALFWorld 上，ReAct 最佳试验成功率达 71%，显著高于 Act-only 的 45%（6 组对照试验平均相对提升 62%）（Yao et al., ICLR 2023）。
 
-建议的最小状态机：
+最小内循环可形式化为如下算法：
 
 ```text
-初始化：目标 + 可用工具 + 空轨迹
-loop:
-  根据轨迹决定：继续思考 / 调用工具 / 给出答案 / 宣告失败
-  若调用工具：执行，把观察写回轨迹
-  若终止条件满足：退出
+Algorithm 1: Minimal Reasoning-Acting Loop
+Input: 目标 g, 策略 π_θ, 环境 E, 动作空间 A, 最大步数 T_max
+1: c_1 ← (o_0)                              // 初始化轨迹上下文
+2: for t = 1 to T_max do
+3:   â_t ~ π_θ(· | c_t, g)                  // 在 A ∪ L 上决策
+4:   if â_t ∈ L then
+5:     c_{t+1} ← (c_t, â_t)                 // 内部推理：仅更新上下文
+6:   else if â_t is TerminalAction then
+7:     return Output(â_t, c_t)              // 显式终止并交付
+8:   else
+9:     o_t ← E(â_t)                         // 执行外部动作并获取观察
+10:    c_{t+1} ← (c_t, â_t, o_t)            // 将动作与观察写回轨迹
+11:  end if
+12: end for
+13: return Failure("Task Limit Exceeded", c_{T_max+1})
 ```
 
-**论点 2. 工具调用是循环的一等公民，接口质量决定循环质量。**
+### 2.2 动作表示、工具调用与接口层（ACI）
 
-Toolformer 表明，模型需要学会决定调用哪个 API、何时调用、传什么参数、如何把结果写回后续生成（Schick et al., NeurIPS 2023）。ToolLLM 把问题推进到 16,464 个真实 API，并指出开源模型的工具使用能力明显落后于闭源模型；其 DFSDT 搜索也说明，单链 ReAct 在复杂工具决策上仍有缺口（Qin et al., ICLR 2024）。
+在最小循环中，外部动作空间 $\mathcal{A}$ 的组织方式直接决定模型能否准确调用工具并吸收环境反馈。现有顶会研究围绕三个递进问题展开：模型如何学会调用工具、如何面对大规模工具池、以及如何表示动作与观察。
 
-SWE-agent 进一步表明：对固定模型，改 Agent-Computer Interface（命令是否简单、反馈是否短而有信息、有无语法护栏）就能显著改变仓库级任务表现（Yang et al., NeurIPS 2024）。最小循环章应单列「动作空间与观察格式」。
+1. **自监督工具调用决策（Toolformer）**：在语言生成流中插入外部 API 调用需要同时解决「何时调用、调什么、传何参数、如何融合返回」四个问题。Toolformer 提出自监督过滤准则：对候选 API 调用执行后，仅当同时提供调用与返回结果使后续 token 的负对数似然损失下降超过阈值（$L_i^- - L_i^+ \ge \tau_f$）时才保留该样本用于微调。基于该机制，仅 6.7B 参数的 GPT-J 在计算器、检索、问答、翻译与日历等工具辅助下，零样本下游表现即可比肩规模大得多的 GPT-3（175B）（Schick et al., NeurIPS 2023）。
+2. **大规模 API 空间的检索前置（ToolLLM）**：当外部动作空间扩展至数万级真实接口时，将全部工具文档写入上下文已不可行。ToolLLM 汇集来自 RapidAPI 的 16,464 个真实 RESTful API（覆盖 49 个类别、3,451 个工具）构建 ToolBench（126,486 条多步轨迹），并在进入决策循环前引入神经 API 检索器动态筛选候选子集。实验表明，向微调后的 ToolLLaMA 仅提供检索器推荐的 Top-5 API，其通过率与胜率不仅追平 ChatGPT，甚至高于直接提供真值 API 集合（67.3% vs. 66.7%），原因在于检索器能够发现功能更契合当前指令的替代接口（Qin et al., ICLR 2024）。
+3. **动作表示统一：文本 / JSON 与可执行代码（CodeAct）**：主流 Agent 常将外部动作约束为预定义文本或 JSON 函数调用，受限于单步仅能触发单一原子工具且缺乏控制流表达能力。CodeAct 提出以可执行 Python 代码统一动作空间 $\mathcal{A}$，结合 Python 解释器在单轮动作内组合多个工具、编写循环与条件分支，并依据执行输出与报错信息多轮自调试（Wang et al., ICML 2024）。在 API-Bank 与包含 82 个多工具复合任务的 M3ToolEval 上对 17 个 LLM 的系统对比显示，CodeAct 在 12/17 个模型上取得更高成功率并在 12/17 个模型上减少了平均交互轮次；其中 `gpt-4-1106-preview` 较次优动作格式（文本）取得 **20.7%** 的绝对成功率提升（达 74.4%），同时平均减少 **2.1 轮** 交互（Wang et al., ICML 2024）。
+4. **面向语言模型的接口设计（ACI）**：即便固定底层模型与工具能力，动作定义与观察格式的细微差异也会显著改变循环效率。SWE-agent 将连接策略 $\pi_\theta$ 与外部软件环境的中间层界定为 Agent-Computer Interface（ACI），其核心设计原则包括：精简命令选项与文档、将高频导航与编辑合并为紧凑原子操作、向模型返回简短且高信息密度的状态增量（而非冗长原始输出），并在编辑接口内嵌语法即时校验以阻断错误沿轨迹扩散（Yang et al., NeurIPS 2024）。在 SWE-bench 完整测试集（2,294 题）上，定制 ACI 配合 GPT-4 Turbo 将 pass@1 提升至 12.47%（HumanEvalFix 达 87.7%）（Yang et al., NeurIPS 2024）。
 
-**论点 3. 最小循环默认是单轨迹；需要探索、前瞻或回退时，再叠加搜索。**
+### 2.3 超越单链贪心：采样与树搜索扩展
 
-Tree of Thoughts 把问题求解看成对「思想」节点的树搜索，允许评估、前瞻和回退。在 Game of 24 上，GPT-4 配 CoT 的成功率约 4%，ToT 约 74%（Yao et al., NeurIPS 2023）。LATS 把蒙特卡洛树搜索接到环境反馈，统一推理、行动与规划（Zhou et al., ICML 2024）。扩写时建议把搜索写成「最小循环的可选外挂」。
+Algorithm 1 沿单一轨迹贪心推进，一旦早期推理或工具调用走入死胡同，既无法前瞻评估也难以显式回溯。针对这一局限，现有研究在推理时计算（test-time compute）维度对最小循环进行了四类代表性扩展：
 
-**论点 4. 循环必须有显式终止条件。**
+- **多路径采样边缘化（Self-Consistency）**：用温度/核采样替代贪心解码，独立采样 $m$ 条推理轨迹 $(\mathbf{r}_i, a_i)$，再对最终答案做多数表决 $\arg\max_a \sum_{i=1}^m \mathbb{I}(a_i = a)$。在 PaLM-540B 上，该方法在 GSM8K、SVAMP、AQuA 与 StrategyQA 上较单链 CoT 分别提升 +17.9%、+11.0%、+12.2% 与 +6.4%（Wang et al., ICLR 2023）。
+- **内部推理树搜索（Tree of Thoughts, ToT）**：将问题求解表述为部分解状态 $s = [x, z_{1\dots i}]$ 上的树搜索，由「思想分解、候选生成、状态启发式评估与搜索算法（BFS/DFS）」四部分构成，支持前瞻与回溯。在强规划任务 Game of 24 上，GPT-4 配合 ToT 将成功率从 CoT 的 4% 提升至 74%（Yao et al., NeurIPS 2023）。
+- **真实工具空间中的深度优先决策树（DFSDT）**：面向外部 API 不可逆或调用失败频发的场景，ToolLLM 在 ReAct 之上构建深度优先决策树，允许模型在当前分支受阻时显式调用放弃动作回溯并展开新分支，一旦找到可行解即终止以控制 API 开销。在 ToolBench 全部测试模型上，DFSDT 的通过率与胜率均显著优于 ReAct（例如 ChatGPT+DFSDT 的通过率超过 GPT-4+ReAct），且在复杂度更高的多工具指令上增益最为明显（Qin et al., ICLR 2024）。
+- **环境耦合的蒙特卡洛树搜索（LATS）**：Language Agent Tree Search 将蒙特卡洛树搜索（MCTS）引入语言智能体，直接以真实环境交互替代内部世界模型，每轮循环依次执行 UCT 选择、采样 $n$ 个候选动作并由环境返回观察完成扩展、结合语言模型打分与环境反馈进行价值评估、模拟回传与失败反思；配合 GPT-4 在 HumanEval 上达到 92.7% pass@1，配合 GPT-3.5 在 WebShop 上取得 75.9 的平均分（Zhou et al., ICML 2024）。其节点选择准则定义为：
 
-包括：任务完成、验证失败且预算耗尽、重复动作、工具连续报错、越权操作。终止条件本身会在第 4 章与验证器衔接。
+$$
+\mathrm{UCT}(s) = V(s) + w\sqrt{\frac{\ln N(p)}{N(s)}}
+$$
 
-### 建议的章节结构
+其中 $V(s)$ 为节点价值估计，$N(p)$ 与 $N(s)$ 分别为父节点与当前节点的访问次数，$w$ 控制探索与利用权衡。
 
-1. 从 CoT 到 ReAct：为什么最小单元是闭环
-2. 状态、动作、观察、轨迹
-3. 工具：选择、调用、吸收结果、失败处理
-4. 接口设计：动作要少而清楚，观察要短而够用
-5. 何时升级：Self-Consistency 式多采样、ToT/LATS 式搜索
-6. 终止、预算、日志
-7. 一个贯穿例子（检索问答或改代码）走完整个循环
+下表对比了单链循环及其主要搜索扩展的结构差异：
 
-### 建议写入的论文结论
+| 范式 | 出处（级别） | 动作空间 | 外部环境反馈 | 显式回溯 / 搜索 | 适用任务特征 |
+| --- | --- | --- | --- | --- | --- |
+| CoT | Wei et al., NeurIPS 2022（CCF-A） | $\mathcal{L}$ | 无 | 无 | 封闭式多步算术、常识与符号推理 |
+| ReAct | Yao et al., ICLR 2023（CCF-A） | $\mathcal{A} \cup \mathcal{L}$ | 有 | 无（单链） | 需实时检索或工具交互的常规任务 |
+| Self-Consistency | Wang et al., ICLR 2023（CCF-A） | $\mathcal{L}$（独立多样本） | 无 | 采样表决 | 存在多条推理路径指向唯一答案的任务 |
+| ToT | Yao et al., NeurIPS 2023（CCF-A） | $\mathcal{L}$（状态树） | 无 | BFS / DFS | 初期决策关键、需前瞻与回溯的组合规划 |
+| DFSDT | Qin et al., ICLR 2024（CCF-A） | $\mathcal{A} \cup \mathcal{L}$（决策树） | 有 | DFS 回溯 | 多步真实 API 组合、单链易陷入无效调用的任务 |
+| LATS | Zhou et al., ICML 2024（CCF-A） | $\mathcal{A} \cup \mathcal{L}$（MCTS 树） | 有 | UCT + 反思 | 探索空间大、需兼顾推理、行动与长期规划的复杂任务 |
 
-- ReAct 的轨迹比无推理或无行动的基线更可解释，也更能处理例外（Yao et al., ICLR 2023）。
-- Toolformer 在零样本下游任务上，用外部工具补上算术、检索等短板（Schick et al., NeurIPS 2023）。
-- ToolLLM 报告：DFSDT 在通过率上优于 ReAct 式决策（Qin et al., ICLR 2024）。
-- SWE-agent 在 SWE-bench 上 pass@1 为 12.5%，并强调 ACI 设计原则（Yang et al., NeurIPS 2024）。
+### 2.4 终止条件与内循环退化模式
 
-### 本章后置的内容
+内循环的退出并不等同于任务成功。AgentBench 在 8 类交互环境中将内循环的终止结果系统划分为五类：**正常完成（Completed）**、**上下文超限（Context Limit Exceeded, CLE）**、**格式非法（Invalid Format, IF）**、**动作非法（Invalid Action, IA）** 以及 **任务轮次超限（Task Limit Exceeded, TLE）**（Liu et al., ICLR 2024）。其中 IF 与 IA 主要反映模型对动作模式与指令遵循的不足，而 **TLE 是所有评测模型中最主要的失败原因**。
 
-- 跨试验的反思记忆（放到第 3、4 章）
-- 多智能体分工（放到第 3 章）
-- 提示词自动搜索（放到第 5 章）
+对 TLE 轨迹的定量分析揭示了最小循环的两个结构性退化机制：
 
-### 待确认
+1. **错误无法自我诊断引发的重复死循环**：在 AgentBench 中，超过 **90%** 的 TLE 轨迹在最后 10 轮内出现严重重复（至少存在两轮输出的 Rouge-L 相似度 $\ge 0.8$），典型诱因是模型未能从环境报错信息中识别自身错误，从而反复发出等价的无效动作（Liu et al., ICLR 2024）。在代码与 API 任务中，此类退化同样表现为参数格式错位或语法错误在单链上下文中持续传播（Qin et al., ICLR 2024; Yang et al., NeurIPS 2024）。
+2. **上下文线性膨胀与终止自判失准**：随着步数 $t$ 增加，原始观察 $o_t$ 不断追加进 $c_t$，既压缩有效工作记忆容量，也稀释模型对初始目标 $g$ 的注意力；同时，单链内循环依赖策略 $\pi_\theta$ 自行输出终止动作，缺乏独立于生成过程的真值判定。
 
-1. 贯穿例子用「检索问答」、「网页操作」还是「改代码」？
-2. 最小循环是否默认包含工具，还是先写无工具推理循环再加工具？
-3. 搜索（ToT / LATS）放在本章末，还是单独成节？
+这两类内循环固有局限直接引出了后续两章的核心机制：第 3 章通过外部记忆与共享状态管理突破有限上下文 $c_t$ 的瓶颈，第 4 章则通过外循环与外部验证器接管「是否真正完成」及跨试验纠错问题。
 
 ---
 
@@ -467,10 +478,9 @@ TextGrad 把 LLM 批评反向传播到提示、代码、分子或治疗计划等
 
 - [x] 已完成 1.1–1.4（问题形式化、五层参考架构、单/多智能体权衡、评价方式概述），不单列安全与小结节
 
-### 2. 最小循环
+### 2. 最小循环（已完成）
 
-- [ ] 贯穿例子：检索问答 / 网页 / 改代码
-- [ ] 搜索（ToT、LATS）放在本章末尾是否合适
+- [x] 已完成 2.1–2.4（推理—行动闭环、工具调用与 CodeAct/ACI、采样与树搜索扩展、终止与退化模式）
 
 ### 3. Swarm Memory
 
@@ -525,6 +535,7 @@ TextGrad 把 LLM 批评反向传播到提示、代码、分子或治疗计划等
 - Yang et al., 2024. Large Language Models as Optimizers. ICLR 2024. https://iclr.cc/virtual/2024/poster/19209
 - Qin et al., 2024. ToolLLM: Facilitating Large Language Models to Master 16000+ Real-world APIs. ICLR 2024. https://iclr.cc/virtual/2024/poster/18267
 - Du et al., 2024. Improving Factuality and Reasoning in Language Models through Multiagent Debate. ICML 2024. https://proceedings.mlr.press/v235/du24e.html
+- Wang et al., 2024. Executable Code Actions Elicit Better LLM Agents (CodeAct). ICML 2024. https://proceedings.mlr.press/v235/wang24h.html
 - Fernando et al., 2024. Promptbreeder: Self-Referential Self-Improvement Via Prompt Evolution. ICML 2024. https://proceedings.mlr.press/v235/fernando24a.html
 - Zhou et al., 2024b. Language Agent Tree Search Unifies Reasoning, Acting, and Planning in Language Models. ICML 2024. https://proceedings.mlr.press/v235/zhou24r.html
 - Qian et al., 2024. ChatDev: Communicative Agents for Software Development. ACL 2024. https://aclanthology.org/2024.acl-long.810/
