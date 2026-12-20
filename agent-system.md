@@ -55,33 +55,13 @@ CCF 级别以中国计算机学会《推荐国际学术会议和期刊目录（2
 
 ## 1. Agent 系统概要
 
-本章确立整份文档的概念边界、参考架构、单智能体与多智能体（swarm）的选型权衡、交互式评价口径以及安全约束。后四章（最小循环、Swarm Memory、外循环与验证器、Hillclimbing）均在此架构之上逐层展开。
+本章界定基于大语言模型（LLM）的 Agent 系统的形式化定义、参考架构、单智能体与多智能体（swarm）的架构权衡以及评价方式概述。后四章（最小循环、Swarm Memory、外循环与验证器、Hillclimbing）在此框架之上逐层展开。
 
-### 1.1 定义与系统边界
+### 1.1 问题形式化与系统定义
 
-从计算形态上看，普通大语言模型（LLM）调用是一次无状态的输入到输出映射；而 **LLM Agent 系统** 是将模型嵌入外部环境、围绕目标进行多步交互与持续决策的闭环系统。
+不同于静态输入到输出映射的单轮语言模型调用，LLM Agent 系统可形式化为在外部环境中面向目标 $g$ 进行序贯决策的交互系统。在时间步 $t$，智能体依据交互历史上下文 $c_t = (o_0, \hat{a}_1, o_1, \dots, o_{t-1})$ 由策略 $\pi_\theta(\hat{a}_t \mid c_t, g)$ 选择动作。ReAct 将经典决策环境中的动作空间 $\mathcal{A}$ 扩展为 $\hat{\mathcal{A}} = \mathcal{A} \cup \mathcal{L}$，其中 $\mathcal{L}$ 表示自然语言空间（Yao et al., ICLR 2023）。属于 $\mathcal{L}$ 的内部动作（即推理轨迹 / thought）不改变外部环境状态，而是通过对当前上下文的归纳与规划将状态更新为 $c_{t+1} = (c_t, \hat{a}_t)$；属于 $\mathcal{A}$ 的外部动作则作用于知识库、API、代码库或操作系统等环境，并换回新的观察 $o_t \in \mathcal{O}$。在 HotpotQA 与 FEVER 上，推理与外部检索的交错有效抑制了纯思维链的幻觉与错误传播；在 ALFWorld 与 WebShop 上，仅凭少量上下文示例，该范式在绝对成功率上即分别超过模仿学习与强化学习基线 34% 与 10%（Yao et al., ICLR 2023）。
 
-ReAct 从动作空间的角度给出了最具代表性的形式化定义：在传统决策环境中，智能体仅在外部动作空间 $\mathcal{A}$ 内选择动作；语言模型智能体将动作空间扩展为 $\hat{\mathcal{A}} = \mathcal{A} \cup \mathcal{L}$，其中 $\mathcal{L}$ 是自然语言空间（Yao et al., ICLR 2023）。属于 $\mathcal{L}$ 的内部动作（即推理轨迹 / thought）不直接改变外部环境、不产生环境观察，而是基于当前上下文 $c_t$ 提炼信息并更新上下文 $c_{t+1} = (c_t, \hat{a}_t)$，用于拆解目标、跟踪进度、处理异常；属于 $\mathcal{A}$ 的外部动作则作用于知识库、API、终端或网页等外部环境，并换回新的观察 $o_t$。在 HotpotQA 与 FEVER 上，这种「推理—行动—观察」交错机制通过调用外部检索显著减轻了纯思维链（Chain-of-Thought）的幻觉与错误传播；在 ALFWorld 与 WebShop 两个交互决策基准上，仅凭 1–2 条上下文示例，ReAct 的绝对成功率就分别比模仿学习与强化学习方法高出 34% 与 10%（Yao et al., ICLR 2023）。
-
-从系统分工来看，LLM 在 Agent 中承担的是**语言驱动的控制器（Controller）**，而非独立承担全部计算的单体黑盒。HuggingGPT 将这一思想实例化为四阶段流水线：任务规划（解析需求并产出带依赖关系的子任务图）、模型选择（依据自然语言描述把子任务路由给外部专家模型）、任务执行与响应汇总，以自然语言作为连接异构工具与模型的通用接口（Shen et al., NeurIPS 2023）。Toolformer 进一步表明，模型本身需要具备四项与工具交互相关的基础判断：调用哪个 API、在何时调用、传入什么参数，以及如何将返回结果融入后续推理与生成（Schick et al., NeurIPS 2023）。
-
-由此，一个完整的 Agent 系统至少由五个核心要素界定其边界：
-
-1. **目标与规范（Goal & Specification）**：用户意图、约束条件与明确的完成判据。
-2. **状态与记忆（State & Memory）**：当前执行轨迹、工作上下文以及跨步/跨会话持久化的外部记忆。
-3. **动作空间与接口（Action Space & ACI）**：模型可见的工具集合、参数模式、错误提示与护栏。
-4. **外部环境与观察（Environment & Observation）**：真实或沙箱化的代码库、数据库、浏览器、操作系统或人类协作者，负责执行动作并返回状态反馈。
-5. **终止、验证与预算（Termination, Verification & Budget）**：决定循环何时停止、产出是否可信以及步数/时延/成本上限的机制。
-
-在工程落地中，有必要将 Agent 系统与「单轮 LLM 生成」及「固定编排工作流」明确区分：
-
-| 维度 | 单轮 LLM 生成 | 固定工作流（Workflow / Pipeline） | 自主 Agent 系统 |
-| --- | --- | --- | --- |
-| 控制流 | 单次前向推理 | 开发者预先写死的 DAG / 状态图 | 模型依据实时观察动态决定下一步动作 |
-| 外部交互 | 无（仅靠参数化知识或静态拼接上下文） | 在固定节点调用预设工具或检索 | 自主选择工具、参数、重试与探索路径 |
-| 状态演化 | 无跨步状态 | 节点间传递预定义字段 | 持续读写轨迹、工作记忆与长期/共享记忆 |
-| 典型代价与风险 | 幻觉难以查证、无法处理多步环境变化 | 遇到分支外异常时缺乏弹性 | 步数与成本波动大、可能陷入重复循环或触发非预期副作用 |
-| 适用场景 | 摘要、翻译、封闭式文本加工 | 流程稳定、规则清晰的批处理与审批链 | 需求存在不确定性、必须结合环境反馈迭代求解的任务（如修 Bug、跨系统操作） |
+从系统结构看，大语言模型在 Agent 中承担**语言接口驱动的控制器（Controller）**角色。HuggingGPT 将其刻画为任务规划、模型选择、任务执行与响应生成四阶段过程，以自然语言统一编排外部专家模型（Shen et al., NeurIPS 2023）；Toolformer 则从模型侧表明，工具增强的核心在于决策何时调用 API、选择何种工具与参数，并将返回结果融入后续条件生成（Schick et al., NeurIPS 2023）。由于单次 LLM 推理本质上无状态，完整的 Agent 系统可抽象为六元组 $(\mathcal{S}, \mathcal{A}, \mathcal{L}, \mathcal{O}, \mathcal{M}, \pi_\theta)$，通过外部记忆模块 $\mathcal{M}$ 跨越上下文窗口限制并维持长程一致性（Park et al., UIST 2023）。相较于固定编排工作流（预定义控制流图），Agent 系统的本质特征在于控制流由策略 $\pi_\theta$ 根据环境实时观察动态决定。
 
 ### 1.2 参考架构与五层职责
 
@@ -89,17 +69,17 @@ ReAct 从动作空间的角度给出了最具代表性的形式化定义：在�
 
 ```mermaid
 flowchart TB
-  U[用户目标 / 约束 / 人类确认] --> C[控制器与最小循环<br/>第 2 章：Think → Act → Observe]
+  U[用户目标与任务规范] --> C[控制器与最小循环<br/>第 2 章：Think → Act → Observe]
 
   subgraph Runtime[在线执行层]
-    C <-->|结构化动作 / 简洁观察| ACI[接口层 ACI 与工具护栏]
+    C <-->|结构化动作 / 简洁观察| ACI[接口层 ACI 与工具]
     ACI <--> E[外部环境<br/>代码库 / API / 浏览器 / OS]
     C <-->|读检索 / 写反思与中间产物| M[状态与 Swarm Memory<br/>第 3 章：私有工作记忆 + 共享状态 + 长期记忆]
   end
 
   subgraph Control[验收与跨试验控制层]
     C -->|候选轨迹与产物| V[外循环与验证器<br/>第 4 章：执行测试 / 工具核对 / 过程监督 / 裁判]
-    V -->|通过| OUT[交付结果与可审计轨迹]
+    V -->|通过| OUT[交付结果与执行轨迹]
     V -->|失败与定位反馈| M
     V -->|触发修补或重试| C
   end
@@ -150,49 +130,17 @@ MAST 的干预实验进一步指出：在同一用户提示和同一底座模型
 | 高风险写操作或强合规场景，需要独立审查与权限分离 | 生成者 / 验证者分离（双角色或辩论） | 防止同一上下文自我合理化，把验证权限与执行权限解耦 |
 | 存在大量相互独立的探索分支 | 并行工作智能体 + 统一汇聚验证器 | 用并行度换时延，并由外循环按硬指标择优 |
 
-### 1.4 系统评价口径与现实能力基准
+### 1.4 评价方式概述
 
-设计 Agent 系统的第一步是统一「什么算做好了」。静态语言基准（如单轮问答或代码片段补全）无法反映多轮交互中的状态追踪、错误恢复与工具使用能力。顶会交互评测基准一致指向两个事实：**必须以真实或可复现交互环境中的功能正确性为准绳，且当前模型在真实长程任务上与人类仍存在显著差距**。
+Agent 系统的评价核心在于检验多轮交互后的任务完成度与轨迹行为，而非单轮输出文本的表面流畅性（Liu et al., ICLR 2024）。现有顶会研究主要采用三类评价方式：
 
-| 基准 | 出处（级别） | 环境与任务规模 | 验收方式 | 论文关键实证发现 |
-| --- | --- | --- | --- | --- |
-| AgentBench | Liu et al., ICLR 2024（CCF-A） | 8 类交互环境（OS、DB、KG、纸牌、推理谜题、家居、网购、网页浏览），评测 29 个模型 | 任务成功率与跨环境加权总分（OA） | 商业 API 模型均分 2.15，显著高于 ≤70B 开源模型均分 0.51；首要失败模式是超出交互轮次上限（TLE），其中 **90% 以上** TLE 轨迹在最后 10 轮出现高重复（Rouge-L ≥ 0.8），且模型常无法根据环境报错自我修正 |
-| WebArena | Zhou et al., ICLR 2024（CCF-A） | 4 类可自托管全功能网站（电商、论坛、GitLab、CMS）+ 地图/计算器/草稿本等工具 | 检查环境最终状态的**功能正确性** | 发表时最佳 GPT-4 Agent 端到端成功率仅 **14.41%**，远低于人类的 **78.24%** |
-| SWE-bench | Jimenez et al., ICLR 2024 Oral（CCF-A） | 12 个开源 Python 仓库的 2,294 个真实 GitHub issue | Docker 沙箱内运行 **fail-to-pass** 单元测试 | 非交互式最佳模型 Claude 2 仅解决 **1.96%**（使用 oracle 检索器为 4.8%），凸显跨文件理解与交互调试的必要性 |
-| OSWorld | Xie et al., NeurIPS 2024 D&B（CCF-A） | 真实操作系统（Ubuntu/Windows/macOS），369 个单应用与跨应用开放任务 | 定制执行脚本检查系统真实状态 | 人类成功率 **72.36%**，发表时最佳模型仅 **12.24%**（基于无障碍树 a11y tree），纯截图操作仅 5.26%–5.80%，瓶颈在 GUI 定位与操作知识 |
+| 评价方式 | 核心机制 | 代表性工作与实证发现 |
+| --- | --- | --- |
+| 基于执行与环境状态的客观评价 | 在可复现沙箱或真实软件环境中，以单元测试、状态谓词或验收脚本判定功能正确性 | SWE-bench 用容器化 fail-to-pass 测试评测 2,294 个 GitHub issue，非交互基线 Claude 2 仅解出 1.96%（Jimenez et al., ICLR 2024）；WebArena 以网页最终状态计分，GPT-4 Agent 为 14.41%、人类为 78.24%（Zhou et al., ICLR 2024）；OSWorld 在 369 个操作系统任务上以脚本验收，人类为 72.36%、最佳模型为 12.24%（Xie et al., NeurIPS 2024） |
+| 多环境交互与轨迹诊断评价 | 跨异构交互环境统计成功率，并对失败轨迹进行细粒度归因 | AgentBench 覆盖 OS、数据库、网页等 8 类环境与 29 个模型，指出商业模型（均分 2.15）显著领先 ≤70B 开源模型（0.51），首要失败原因为超出交互轮次上限（TLE，90% 以上轨迹在末 10 轮出现重复）（Liu et al., ICLR 2024）；MAST 对 1,642 条多智能体轨迹分类标注，量化系统设计、智能体间失配与任务验证三类根因（Cemri et al., NeurIPS 2025） |
+| 基于模型裁判的开放式评价 | 对缺乏确定性测试脚本的开放任务，由强模型执行成对比较、单样本打分或参考引导评分 | Zheng et al.（NeurIPS 2023）表明 GPT-4 裁判在 MT-Bench 非平局设定下与人类一致率达 85%（人类间 81%），但存在位置、冗长与自我偏好偏差 |
 
-结合上述基准与系统工程需求，本系列文档对 Agent 系统的评价统一采用四维口径：
-
-1. **功能正确性（Effectiveness）**：以环境最终状态、测试通过率或任务验收谓词为准，而非回复语气是否合理。
-2. **过程可靠性（Process Reliability）**：监控无效格式率、无效动作率、重复步数占比（TLE 预警）、未验证即宣告完成的比例，以及长程约束保持率（Liu et al., ICLR 2024; Cemri et al., NeurIPS 2025）。
-3. **资源效率（Efficiency）**：统计每次任务消耗的 Token、工具调用轮数、重试次数与端到端壁钟时延（Wall Time），避免以无界搜索掩盖低效设计（Shen et al., NeurIPS 2023）。
-4. **安全与鲁棒性（Safety & Robustness）**：在欠指定指令和恶意外部数据存在时，同时度量良性任务效用与风险/攻击触发率（Ruan et al., ICLR 2024; Debenedetti et al., NeurIPS 2024）。
-
-### 1.5 安全边界、权限与副作用约束
-
-当模型拥有工具执行权与持久化写权限后，系统的失败后果不再局限于输出一段错误文本，而是直接演变为删除关键文件、发送错误外部消息、泄露敏感凭据或造成经济损失。因此，安全边界不是上线前的附加检查，而是概要架构的硬约束。顶会研究揭示了两类最具代表性的系统性风险：
-
-**第一类风险：善意但欠指定（Underspecified）指令下的副作用失控。** 现实中的人类指令往往省略边界条件与安全前提。ToolEmu 构建了包含 36 个高风险工具集和 144 个测试案例的仿真沙箱与安全评估器（人工验证其识别出的失败在标准/对抗仿真器下分别有 72.5% 与 68.8% 为真实有效风险），结果显示：即使假设用户意图完全善意，GPT-4 仍有 **39.4%** 的案例触发严重风险失败；即便在提示词中显式加入安全要求（Safety Prompt），失败率仍高达 **23.9%**（Ruan et al., ICLR 2024）。这说明仅靠在系统提示词里叮嘱「请小心操作」无法兜底高风险副作用。
-
-**第二类风险：不可信外部观察引发的间接提示注入（Indirect Prompt Injection）。** Agent 的循环天然需要把外部工具返回的内容（网页正文、邮件、代码仓库、工单评论）拼回上下文，这使「数据平面」与「控制平面」混在同一个文本流中。AgentDojo 在邮件办公、网银、差旅、Slack 等 97 个现实任务与 629 个安全测试用例上的动态评测显示：在无攻击时，GPT-4o 与 Claude 3.5 Sonnet 的良性任务效用分别为 **69.00%** 与 **78.22%**；但在外部工具返回数据中植入提示注入后，二者效用分别跌至 **50.08%** 与 **51.19%**，且定向攻击成功率（Targeted ASR）分别高达 **47.69%** 与 **33.86%**（Debenedetti et al., NeurIPS 2024）。更值得注意的是，即便是工具过滤、注入检测等现有防御手段，在攻击下仍普遍损失 15%–20% 的任务效用。
-
-针对上述两类风险，Agent 系统概要阶段必须落地四条架构级硬约束：
-
-1. **最小权限与动作分级**：将工具按「只读查询 / 可逆写入 / 不可逆外部副作用」分级；默认仅授予当前任务必需的工具子集与作用域，避免把全量凭据暴露给单次循环。
-2. **关键副作用的人类确认与代码级闸门**：高危写入、资金操作、对外发布与欠指定破坏性操作，必须由确定性代码闸门（而非模型自觉）拦截，要求用户明确确认或满足白名单策略。
-3. **沙箱隔离、幂等与可回滚**：所有代码执行、文件修改与试验性操作优先在隔离沙箱（如容器或独立工作树）内运行；对带外部副作用的写入实行去重与幂等键保护，防止重试放大事故。
-4. **控制流与不可信数据隔离**：把来自网页、邮件、第三方 API 的观察显式视为不可信输入；关键策略校验、目标约束与权限判定放在模型上下文之外的宿主代码中执行。
-
-### 1.6 本章小结与后四章阅读地图
-
-本章确立了 Agent 系统的核心命题：**Agent 是以 LLM 为控制器、以 ACI 为抓手、以记忆为状态、以验证器为裁判、以离线评测驱动持续进化的交互式工程系统**。后续四章将按以下契约展开，各自只解决一层核心问题，避免职责混叠：
-
-| 后续章节 | 承接第 1 章的架构问题 | 核心机制 | 与其他章的接口 |
-| --- | --- | --- | --- |
-| 第 2 章：最小循环 | 单次任务内如何交错推理、行动与观察？ | ReAct 状态机、工具选择与 ACI 设计、ToT/LATS 搜索升级与终止预算 | 读写第 3 章工作记忆；产出候选轨迹交第 4 章验证 |
-| 第 3 章：Swarm Memory | 无状态模型如何在长程与多角色间维持一致状态？ | 写入/检索/反思/遗忘机制、知识图谱索引、三层 Swarm 共享记忆与一致协议 | 为第 2 章提供上下文；接收第 4 章验证后的反思与已确认产物 |
-| 第 4 章：外循环和验证器 | 如何判定一次尝试是否可靠并指导重试？ | 执行/工具/过程/裁判四级验证谱系、Reflexion 式跨试验反馈与止损策略 | 拦截第 2 章的未验证输出；沉淀失败模式供第 5 章归因 |
-| 第 5 章：Hillclimbing | 如何系统性抬升 Agent 在同类任务上的整体表现？ | 固定夹具与冻结线、单杠杆实验、DSPy/OPRO/Promptbreeder/TextGrad 自动优化与回归锁定 | 反向迭代第 2–4 章的提示词、ACI、记忆策略与验证规则 |
+三类方式按确定性互补：具备可执行环境的任务以客观状态验收为基准，轨迹诊断用于定位循环与协作瓶颈，模型裁判用于覆盖开放式质量评估。
 
 ---
 
@@ -517,8 +465,7 @@ TextGrad 把 LLM 批评反向传播到提示、代码、分子或治疗计划等
 
 ### 1. 概要（已完成）
 
-- [x] 单列安全、权限、副作用约束（已作为 1.5 节写入）
-- [x] 默认以单智能体 + 强 ACI + 硬验证器为基线，按需扩展至 swarm（已作为 1.3 节写入）
+- [x] 已完成 1.1–1.4（问题形式化、五层参考架构、单/多智能体权衡、评价方式概述），不单列安全与小结节
 
 ### 2. 最小循环
 
@@ -570,7 +517,6 @@ TextGrad 把 LLM 批评反向传播到提示、代码、分子或治疗计划等
 - Liu et al., 2024. AgentBench: Evaluating LLMs as Agents. ICLR 2024. https://iclr.cc/virtual/2024/poster/17388
 - Zhou et al., 2024a. WebArena: A Realistic Web Environment for Building Autonomous Agents. ICLR 2024. https://iclr.cc/virtual/2024/poster/17826
 - Jimenez et al., 2024. SWE-bench: Can Language Models Resolve Real-World GitHub Issues? ICLR 2024 Oral. https://iclr.cc/virtual/2024/oral/19757
-- Ruan et al., 2024. Identifying the Risks of LM Agents with an LM-Emulated Sandbox (ToolEmu). ICLR 2024 Spotlight. https://proceedings.iclr.cc/paper_files/paper/2024/hash/7274ed909a312d4d869cc328ad1c5f04-Abstract-Conference.html
 - Hong et al., 2024. MetaGPT: Meta Programming for A Multi-Agent Collaborative Framework. ICLR 2024. https://iclr.cc/virtual/2024/oral/19756
 - Khattab et al., 2024. DSPy: Compiling Declarative Language Model Calls into Self-Improving Pipelines. ICLR 2024. https://proceedings.iclr.cc/paper_files/paper/2024/hash/f1cf02ce09757f57c3b93c0db83181e0-Abstract-Conference.html
 - Gou et al., 2024. CRITIC: Large Language Models Can Self-Correct with Tool-Interactive Critiquing. ICLR 2024. https://iclr.cc/virtual/2024/poster/18586
@@ -586,6 +532,5 @@ TextGrad 把 LLM 批评反向传播到提示、代码、分子或治疗计划等
 - Gutiérrez et al., 2024. HippoRAG: Neurobiologically Inspired Long-Term Memory for Large Language Models. NeurIPS 2024. https://neurips.cc/virtual/2024/poster/94043
 - Yang et al., 2024. SWE-agent: Agent-Computer Interfaces Enable Automated Software Engineering. NeurIPS 2024. https://papers.neurips.cc/paper_files/paper/2024/hash/5a7c947568c1b1328ccc5230172e1e7c-Abstract-Conference.html
 - Xie et al., 2024. OSWorld: Benchmarking Multimodal Agents for Open-Ended Tasks in Real Computer Environments. NeurIPS 2024 Datasets and Benchmarks. https://proceedings.neurips.cc/paper_files/paper/2024/file/5d413e48f84dc61244b6be550f1cd8f5-Paper-Datasets_and_Benchmarks_Track.pdf
-- Debenedetti et al., 2024. AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents. NeurIPS 2024 Datasets and Benchmarks. https://proceedings.neurips.cc/paper_files/paper/2024/hash/97091a5177d8dc64b1da8bf3e1f6fb54-Abstract-Datasets_and_Benchmarks_Track.html
 - Cemri et al., 2025. Why Do Multi-Agent LLM Systems Fail? NeurIPS 2025 Datasets and Benchmarks. https://proceedings.neurips.cc/paper_files/paper/2025/hash/b1041e52d3be19f0a9bc491657488e4a-Abstract-Datasets_and_Benchmarks_Track.html
 - Yuksekgonul et al., 2025. Optimizing generative AI by backpropagating language model feedback. Nature 639, 609–616. https://www.nature.com/articles/s41586-025-08661-4
