@@ -19,6 +19,8 @@
 
 按 vLLM-Ascend `v0.34.0rc1` 把这些材料和 Connector 源码收成一条笔记：[Mooncake KV Connector 源码学习笔记](../mooncake-kv-connector/README.md)。本计划阶段 3 写的是 Mooncake 仓库里的 Prefill WRITE，不要和那份笔记里的 Pull 路径合成一条调用链。
 
+要在 vLLM-Ascend v0.30.0 上把官方 PD 直传跑通、再换成自己编译的 Mooncake，按 [vLLM-Ascend 0.30 Mooncake 测试](../vllm-ascend-0.30-mooncake-test/README.md)。
+
 每个阶段的「要看的内容 / 要掌握的知识 / 关键代码 / 自测题」在 `plan/` 里：
 
 | 阶段 | 时长 | 文档 |
