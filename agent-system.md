@@ -219,17 +219,17 @@ Input: 目标 g, 策略 π_θ, 环境 E, 动作空间 A, 最大步数 T_max
 在最小循环中，外部动作空间 $`\mathcal{A}`$ 的组织方式直接决定模型能否准确调用工具并吸收环境反馈。现有顶会研究围绕三个递进问题展开：模型如何学会调用工具、如何面对大规模工具池、以及如何表示动作与观察。
 
 1. **自监督工具调用决策（Toolformer）**：在语言生成流中插入外部 API 调用需要同时解决「何时调用、调什么、传何参数、如何融合返回」四个问题。Toolformer 提出自监督过滤准则：对候选 API 调用执行后，仅当同时提供调用与返回结果使后续 token 的负对数似然损失下降超过阈值（$`L_i^- - L_i^+ \ge \tau_f`$）时才保留该样本用于微调。基于该机制，仅 6.7B 参数的 GPT-J 在计算器、检索、问答、翻译与日历等工具辅助下，零样本下游表现即可比肩规模大得多的 GPT-3（175B） [4]。
-2. **大规模 API 空间的检索前置（ToolLLM）**：当外部动作空间扩展至数万级真实接口时，将全部工具文档写入上下文已不可行。ToolLLM 汇集来自 RapidAPI 的 16,464 个真实 RESTful API（覆盖 49 个类别、3,451 个工具）构建 ToolBench（126,486 条多步轨迹），并在进入决策循环前引入神经 API 检索器动态筛选候选子集。实验表明，向微调后的 ToolLLaMA 仅提供检索器推荐的 Top-5 API，其通过率与胜率不仅追平 ChatGPT，甚至高于直接提供真值 API 集合（67.3% vs. 66.7%），原因在于检索器能够发现功能更契合当前指令的替代接口 [15]。
-3. **动作表示统一：文本 / JSON 与可执行代码（CodeAct）**：主流 Agent 常将外部动作约束为预定义文本或 JSON 函数调用，受限于单步仅能触发单一原子工具且缺乏控制流表达能力。CodeAct 提出以可执行 Python 代码统一动作空间 $`\mathcal{A}`$，结合 Python 解释器在单轮动作内组合多个工具、编写循环与条件分支，并依据执行输出与报错信息多轮自调试 [16]。在 API-Bank 与包含 82 个多工具复合任务的 M3ToolEval 上对 17 个 LLM 的系统对比显示，CodeAct 在 12/17 个模型上取得更高成功率并在 12/17 个模型上减少了平均交互轮次；其中 `gpt-4-1106-preview` 较次优动作格式（文本）取得 **20.7%** 的绝对成功率提升（达 74.4%），同时平均减少 **2.1 轮** 交互 [16]。
+2. **大规模 API 空间的检索前置（ToolLLM）**：当外部动作空间扩展至数万级真实接口时，将全部工具文档写入上下文已不可行。ToolLLM 汇集来自 RapidAPI 的 16,464 个真实 RESTful API（覆盖 49 个类别、3,451 个工具）构建 ToolBench（126,486 条多步轨迹），并在进入决策循环前引入神经 API 检索器动态筛选候选子集。实验表明，向微调后的 ToolLLaMA 仅提供检索器推荐的 Top-5 API，其通过率与胜率不仅追平 ChatGPT，甚至高于直接提供真值 API 集合（67.3% vs. 66.7%），原因在于检索器能够发现功能更契合当前指令的替代接口 [14]。
+3. **动作表示统一：文本 / JSON 与可执行代码（CodeAct）**：主流 Agent 常将外部动作约束为预定义文本或 JSON 函数调用，受限于单步仅能触发单一原子工具且缺乏控制流表达能力。CodeAct 提出以可执行 Python 代码统一动作空间 $`\mathcal{A}`$，结合 Python 解释器在单轮动作内组合多个工具、编写循环与条件分支，并依据执行输出与报错信息多轮自调试 [15]。在 API-Bank 与包含 82 个多工具复合任务的 M3ToolEval 上对 17 个 LLM 的系统对比显示，CodeAct 在 12/17 个模型上取得更高成功率并在 12/17 个模型上减少了平均交互轮次；其中 `gpt-4-1106-preview` 较次优动作格式（文本）取得 **20.7%** 的绝对成功率提升（达 74.4%），同时平均减少 **2.1 轮** 交互 [15]。
 4. **面向语言模型的接口设计（ACI）**：即便固定底层模型与工具能力，动作定义与观察格式的细微差异也会显著改变循环效率。SWE-agent 将连接策略 $`\pi_\theta`$ 与外部软件环境的中间层界定为 Agent-Computer Interface（ACI），其核心设计原则包括：精简命令选项与文档、将高频导航与编辑合并为紧凑原子操作、向模型返回简短且高信息密度的状态增量（而非冗长原始输出），并在编辑接口内嵌语法即时校验以阻断错误沿轨迹扩散 [5]。在 SWE-bench 完整测试集（2,294 题）上，定制 ACI 配合 GPT-4 Turbo 将 pass@1 提升至 12.47%（HumanEvalFix 达 87.7%） [5]。
 
 ### 2.3 超越单链贪心：采样与树搜索扩展
 
 Algorithm 1 沿单一轨迹贪心推进，一旦早期推理或工具调用走入死胡同，既无法前瞻评估也难以显式回溯。针对这一局限，现有研究在推理时计算（test-time compute）维度对最小循环进行了四类代表性扩展：
 
-- **多路径采样边缘化（Self-Consistency）**：用温度/核采样替代贪心解码，独立采样 $`m`$ 条推理轨迹 $`(\mathbf{r}_i, a_i)`$，再对最终答案做多数表决 $`\arg\max_a \sum_{i=1}^m \mathbb{I}(a_i = a)`$。在 PaLM-540B 上，该方法在 GSM8K、SVAMP、AQuA 与 StrategyQA 上较单链 CoT 分别提升 +17.9%、+11.0%、+12.2% 与 +6.4% [14]。
+- **多路径采样边缘化（Self-Consistency）**：用温度/核采样替代贪心解码，独立采样 $`m`$ 条推理轨迹 $`(\mathbf{r}_i, a_i)`$，再对最终答案做多数表决 $`\arg\max_a \sum_{i=1}^m \mathbb{I}(a_i = a)`$。在 PaLM-540B 上，该方法在 GSM8K、SVAMP、AQuA 与 StrategyQA 上较单链 CoT 分别提升 +17.9%、+11.0%、+12.2% 与 +6.4% [16]。
 - **内部推理树搜索（Tree of Thoughts, ToT）**：将问题求解表述为部分解状态 $`s = [x, z_{1\dots i}]`$ 上的树搜索，由「思想分解、候选生成、状态启发式评估与搜索算法（BFS/DFS）」四部分构成，支持前瞻与回溯。在强规划任务 Game of 24 上，GPT-4 配合 ToT 将成功率从 CoT 的 4% 提升至 74% [17]。
-- **真实工具空间中的深度优先决策树（DFSDT）**：面向外部 API 不可逆或调用失败频发的场景，ToolLLM 在 ReAct 之上构建深度优先决策树，允许模型在当前分支受阻时显式调用放弃动作回溯并展开新分支，一旦找到可行解即终止以控制 API 开销。在 ToolBench 全部测试模型上，DFSDT 的通过率与胜率均显著优于 ReAct（例如 ChatGPT+DFSDT 的通过率超过 GPT-4+ReAct），且在复杂度更高的多工具指令上增益最为明显 [15]。
+- **真实工具空间中的深度优先决策树（DFSDT）**：面向外部 API 不可逆或调用失败频发的场景，ToolLLM 在 ReAct 之上构建深度优先决策树，允许模型在当前分支受阻时显式调用放弃动作回溯并展开新分支，一旦找到可行解即终止以控制 API 开销。在 ToolBench 全部测试模型上，DFSDT 的通过率与胜率均显著优于 ReAct（例如 ChatGPT+DFSDT 的通过率超过 GPT-4+ReAct），且在复杂度更高的多工具指令上增益最为明显 [14]。
 - **环境耦合的蒙特卡洛树搜索（LATS）**：Language Agent Tree Search 将蒙特卡洛树搜索（MCTS）引入语言智能体，直接以真实环境交互替代内部世界模型，每轮循环依次执行 UCT 选择、采样 $`n`$ 个候选动作并由环境返回观察完成扩展、结合语言模型打分与环境反馈进行价值评估、模拟回传与失败反思；配合 GPT-4 在 HumanEval 上达到 92.7% pass@1，配合 GPT-3.5 在 WebShop 上取得 75.9 的平均分 [18]。其节点选择准则定义为：
 
 ```math
@@ -244,9 +244,9 @@ Algorithm 1 沿单一轨迹贪心推进，一旦早期推理或工具调用走�
 | --- | --- | --- | --- | --- | --- |
 | CoT | [13] | $`\mathcal{L}`$ | 无 | 无 | 封闭式多步算术、常识与符号推理 |
 | ReAct | [1] | $`\mathcal{A} \cup \mathcal{L}`$ | 有 | 无（单链） | 需实时检索或工具交互的常规任务 |
-| Self-Consistency | [14] | $`\mathcal{L}`$（独立多样本） | 无 | 采样表决 | 存在多条推理路径指向唯一答案的任务 |
+| Self-Consistency | [16] | $`\mathcal{L}`$（独立多样本） | 无 | 采样表决 | 存在多条推理路径指向唯一答案的任务 |
 | ToT | [17] | $`\mathcal{L}`$（状态树） | 无 | BFS / DFS | 初期决策关键、需前瞻与回溯的组合规划 |
-| DFSDT | [15] | $`\mathcal{A} \cup \mathcal{L}`$（决策树） | 有 | DFS 回溯 | 多步真实 API 组合、单链易陷入无效调用的任务 |
+| DFSDT | [14] | $`\mathcal{A} \cup \mathcal{L}`$（决策树） | 有 | DFS 回溯 | 多步真实 API 组合、单链易陷入无效调用的任务 |
 | LATS | [18] | $`\mathcal{A} \cup \mathcal{L}`$（MCTS 树） | 有 | UCT + 反思 | 探索空间大、需兼顾推理、行动与长期规划的复杂任务 |
 
 ### 2.4 终止条件与内循环退化模式
@@ -255,7 +255,7 @@ Algorithm 1 沿单一轨迹贪心推进，一旦早期推理或工具调用走�
 
 对 TLE 轨迹的定量分析揭示了最小循环的两个结构性退化机制：
 
-1. **错误无法自我诊断引发的重复死循环**：在 AgentBench 中，超过 **90%** 的 TLE 轨迹在最后 10 轮内出现严重重复（至少存在两轮输出的 Rouge-L 相似度 $`\ge 0.8`$），典型诱因是模型未能从环境报错信息中识别自身错误，从而反复发出等价的无效动作 [6]。在代码与 API 任务中，此类退化同样表现为参数格式错位或语法错误在单链上下文中持续传播 [15], [5]。
+1. **错误无法自我诊断引发的重复死循环**：在 AgentBench 中，超过 **90%** 的 TLE 轨迹在最后 10 轮内出现严重重复（至少存在两轮输出的 Rouge-L 相似度 $`\ge 0.8`$），典型诱因是模型未能从环境报错信息中识别自身错误，从而反复发出等价的无效动作 [6]。在代码与 API 任务中，此类退化同样表现为参数格式错位或语法错误在单链上下文中持续传播 [5], [14]。
 2. **上下文线性膨胀与终止自判失准**：随着步数 $`t`$ 增加，原始观察 $`o_t`$ 不断追加进 $`c_t`$，既压缩有效工作记忆容量，也稀释模型对初始目标 $`g`$ 的注意力；同时，单链内循环依赖策略 $`\pi_\theta`$ 自行输出终止动作，缺乏独立于生成过程的真值判定。
 
 这两类内循环固有局限直接引出了后续两章的核心机制：第 3 章通过外部记忆与共享状态管理突破有限上下文 $`c_t`$ 的瓶颈，第 4 章则通过外循环与外部验证器接管「是否真正完成」及跨试验纠错问题。
@@ -356,19 +356,19 @@ Self-Refine 用同一模型完成生成、反馈和改写，在对话、代码�
 
 CRITIC 模仿人类查证：先给出初稿，再调用搜索引擎、代码解释器等工具核对，然后按「验证 → 纠正 → 再验证」迭代 [10]。这对问答幻觉、程序错误和有害内容都适用。
 
-[7]指出：在没有外部反馈的 **intrinsic self-correction** 设定下，模型难以纠正自己的推理，有时改完更差。先前看起来有效的自我纠错，往往依赖了 oracle 标签。因此本章的设计原则应写成：
+Huang 等人指出：在没有外部反馈的 **intrinsic self-correction** 设定下，模型难以纠正自己的推理，有时改完更差 [7]。先前看起来有效的自我纠错，往往依赖了 oracle 标签。因此本章的设计原则应写成：
 
 > 外循环可以让模型起草和改写，但「是否通过」要尽量交给测试、执行结果、检索证据、过程检查或独立裁判。
 
 **论点 3. 验证器有粒度：最终结果与中间步骤要分开检查。**
 
-[27]比较 outcome supervision 与 process supervision。在 MATH 上，过程监督训练的奖励模型解题率 78.2%，结果监督为 72.4%；并发布 80 万条步骤级标签 PRM800K。对 Agent 而言，这意味着验证器既要看最终答案，也要能指出哪一步工具用错、哪条约束被破坏、哪次观察被忽略。
+Lightman 等人比较了结果监督与过程监督。在 MATH 上，过程监督训练的奖励模型解题率 78.2%，结果监督为 72.4%；并发布 80 万条步骤级标签 PRM800K [27]。对 Agent 而言，这意味着验证器既要看最终答案，也要能指出哪一步工具用错、哪条约束被破坏、哪次观察被忽略。
 
-Self-Consistency 则提供另一种廉价验证：采样多条推理路径，对最终答案表决 [14]。它能降低单条贪心轨迹的偶然错误，适合作为外循环的候选生成器，再交给更硬的验证器。
+Self-Consistency 则提供另一种廉价验证：采样多条推理路径，对最终答案表决 [16]。它能降低单条贪心轨迹的偶然错误，适合作为外循环的候选生成器，再交给更硬的验证器。
 
 **论点 4. 模型裁判可用，同时必须处理其偏差；高风险验收优先交给可执行检查。**
 
-[28]表明，强模型裁判与人类偏好有较高一致性，GPT-4 在 MT-Bench 非平局设定下与人类一致率约 85%，人类之间约 81%。同时存在位置偏差、冗长偏差和自我偏好，且推理能力有限。因此：开放式质量可以用裁判；代码是否通过、网页任务是否完成、数字是否算对，应优先用可执行检查。
+Zheng 等人表明，强模型裁判与人类偏好有较高一致性，GPT-4 在 MT-Bench 非平局设定下与人类一致率约 85%，人类之间约 81% [28]。同时存在位置偏差、冗长偏差和自我偏好，且推理能力有限。因此：开放式质量可以用裁判；代码是否通过、网页任务是否完成、数字是否算对，应优先用可执行检查。
 
 多智能体辩论 [24]可以看作分布式验证：每个 Agent 既审查他人答案，也修正自己的答案。它适合事实性与推理题，仍需防止群体附和。
 
@@ -547,6 +547,7 @@ TextGrad 把 LLM 批评反向传播到提示、代码、分子或治疗计划等
 
 ---
 
+
 ## 参考文献
 
 [1] S. Yao, J. Zhao, D. Yu, N. Du, I. Shafran, K. Narasimhan, and Y. Cao, "ReAct: Synergizing Reasoning and Acting in Language Models," in Proc. ICLR, 2023. https://iclr.cc/virtual/2023/oral/12647
@@ -575,11 +576,11 @@ TextGrad 把 LLM 批评反向传播到提示、代码、分子或治疗计划等
 
 [13] J. Wei, X. Wang, D. Schuurmans, M. Bosma, B. Ichter, F. Xia, E. Chi, Q. Le, and D. Zhou, "Chain-of-Thought Prompting Elicits Reasoning in Large Language Models," in Proc. NeurIPS, 2022. https://proceedings.neurips.cc/paper/2022/hash/9d5609613524ecf4f15af0f7b31abca4-Abstract-Conference.html
 
-[14] X. Wang, J. Wei, D. Schuurmans, Q. Le, E. Chi, S. Narang, A. Chowdhery, and D. Zhou, "Self-Consistency Improves Chain of Thought Reasoning in Language Models," in Proc. ICLR, 2023. https://iclr.cc/virtual/2023/poster/11718
+[14] Y. Qin, S. Liang, Y. Ye, K. Zhu, L. Yan, Y. Lu, Y. Lin, X. Cong, X. Tang, B. Qian, S. Zhao, L. Hong, R. Tian, R. Xie, J. Zhou, M. Gerstein, D. Li, Z. Liu, and M. Sun, "ToolLLM: Facilitating Large Language Models to Master 16000+ Real-world APIs," in Proc. ICLR, 2024. https://iclr.cc/virtual/2024/poster/18267
 
-[15] Y. Qin, S. Liang, Y. Ye, K. Zhu, L. Yan, Y. Lu, Y. Lin, X. Cong, X. Tang, B. Qian, S. Zhao, L. Hong, R. Tian, R. Xie, J. Zhou, M. Gerstein, D. Li, Z. Liu, and M. Sun, "ToolLLM: Facilitating Large Language Models to Master 16000+ Real-world APIs," in Proc. ICLR, 2024. https://iclr.cc/virtual/2024/poster/18267
+[15] X. Wang, Y. Chen, L. Yuan, Y. Zhang, Y. Li, H. Peng, and H. Ji, "Executable Code Actions Elicit Better LLM Agents," in Proc. ICML, 2024. https://proceedings.mlr.press/v235/wang24h.html
 
-[16] X. Wang, Y. Chen, L. Yuan, Y. Zhang, Y. Li, H. Peng, and H. Ji, "Executable Code Actions Elicit Better LLM Agents," in Proc. ICML, 2024. https://proceedings.mlr.press/v235/wang24h.html
+[16] X. Wang, J. Wei, D. Schuurmans, Q. Le, E. Chi, S. Narang, A. Chowdhery, and D. Zhou, "Self-Consistency Improves Chain of Thought Reasoning in Language Models," in Proc. ICLR, 2023. https://iclr.cc/virtual/2023/poster/11718
 
 [17] S. Yao, D. Yu, J. Zhao, I. Shafran, T. L. Griffiths, Y. Cao, and K. Narasimhan, "Tree of Thoughts: Deliberate Problem Solving with Large Language Models," in Proc. NeurIPS, 2023. https://proceedings.neurips.cc/paper/2023/hash/271db9922b8d1f4dd7aaef84ed5ac703-Abstract.html
 
