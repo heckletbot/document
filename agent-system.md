@@ -418,28 +418,7 @@ Reflexion 把一次尝试之后的评估写成语言反馈，并写入情景记�
 
 Self-Refine 用同一模型完成生成、反馈和改写，在对话、代码、数学等 7 类任务上平均约有 20% 的绝对提升 [32]。这种改写可以产生下一份候选补丁；是否通过，仍由下面的门禁、实验和独立 QA 判定。
 
-```mermaid
-flowchart TB
-    subgraph CHECK["单轮检查"]
-        direction LR
-        S1["01<br/>代码门禁"] --> S2["02<br/>防作弊"] --> S3["03<br/>有效性"] --> S4["04<br/>精度与性能"] --> S5["05<br/>独立 QA"]
-    end
-
-    CHECK -->|"通过，或任一阶段失败"| JUDGE{"06 外循环判定"}
-
-    subgraph OUT["判定结果"]
-        direction LR
-        ACC["Accept<br/>接受改动"]
-        REJ["Reject<br/>保留原版本"]
-        RETRY["Retry<br/>回到 01 或 02"]
-        RB["Rollback<br/>恢复已验证版本"]
-    end
-
-    JUDGE --> ACC
-    JUDGE --> REJ
-    JUDGE --> RETRY
-    JUDGE --> RB
-```
+![图 5-1 单轮验证流程](figures/fig-5-1.png)
 
 图 5-1 单轮验证流程。01 至 05 依次检查；任一阶段失败时提前进入 06。Retry 时，代码问题回到 01，测量问题回到 02。
 
@@ -520,23 +499,7 @@ Hillclimbing 是一种局部搜索方法。Agent 围绕当前最优版本提出�
 
 每轮开始时，Agent 分析当前基线，提出优化假设并安排实验。第 5 章的验证器负责检查各个候选版本。实验结束后，系统记录结果和判定依据，选定下一轮基线，并将尚未解决的问题交给 Agent 继续分析。
 
-```mermaid
-flowchart LR
-    subgraph PREP["搜索开始前"]
-        direction TB
-        A["确定指标、约束与预算<br/>预留最终复测资源"] --> B["建立初始基线<br/>与当前基线"]
-    end
-
-    subgraph LOOP["每一轮"]
-        direction LR
-        D["分析当前基线"] --> E["提出假设并安排实验"] --> F["验证器检查候选"] --> G["记录结果并选定基线"]
-    end
-
-    B --> D
-    G --> H{"是否停止"}
-    H -->|"否"| D
-    H -->|"是"| I["保留集独立复测<br/>输出最优版本"]
-```
+![图 6-1 持续爬坡流程](figures/fig-6-1.png)
 
 图 6-1 持续爬坡流程。未停止时，尚未解决的问题回到下一轮分析。
 
