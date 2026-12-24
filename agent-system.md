@@ -2,129 +2,37 @@
 
 ## 1. Agent 系统概要
 
-本章界定 Agent 系统的形式化定义，说明 Agent、LLM 与 Harness 的关系，并概述四层架构及其交互。第 2–6 章分别展开 Agent Loop、Memory、Swarm、Outer Loop & Verifier 与 Hillclimbing。
+### 1.1 Agent、LLM 与 Harness
 
-### 1.1 Agent 系统定义
+**Agent（智能体）** 是围绕任务目标自主选择行动，并根据环境反馈调整后续行动的系统。借鉴 ReAct [[1]](https://arxiv.org/abs/2210.03629) 中推理与行动交替进行的机制，本文用两个步骤描述一次工具交互。
 
-#### Agent 的形式化定义与核心特征
-
-不同于把输入直接映射为输出的单轮调用，基于大语言模型的 Agent 系统是面向目标 $`g`$、在外部环境中进行序贯决策的闭环系统 [1]。在时间步 $`t`$，系统依据截至上一步的交互上下文选择动作：
+**LLM（大语言模型）** 负责决策。第 $`t`$ 轮中，模型根据任务目标 $`g`$ 和当前上下文 $`c_t`$ 选择工具并生成调用参数 [[2]](https://arxiv.org/abs/2303.17580)[[3]](https://arxiv.org/abs/2302.04761)。将这次调用记为动作 $`a_t`$，模型的决策策略记为 $`\pi_\theta`$。
 
 ```math
-c_t = (o_0, \hat{a}_1, o_1, \ldots, \hat{a}_{t-1}, o_{t-1}), \qquad \hat{a}_t \sim \pi_\theta(\cdot \mid c_t, g).
+a_t \sim \pi_\theta(\cdot \mid g, c_t)
 ```
 
-ReAct 将动作空间扩展为 $`\hat{\mathcal{A}} = \mathcal{A} \cup \mathcal{L}`$，其中 $`\mathcal{L}`$ 为自然语言空间 [1]。属于 $`\mathcal{L}`$ 的内部动作只更新上下文，不改变环境；属于 $`\mathcal{A}`$ 的外部动作作用于知识库、API、代码库或操作系统，并换回观察 $`o_t`$。上下文更新为：
+**Harness（运行时框架）** 负责检查权限、执行工具，并将环境返回的观察 $`o_t`$ 与本轮动作一起纳入下一轮上下文。用 $`\mathcal{H}`$ 表示 Harness 组装上下文的过程。
 
 ```math
-c_{t+1} =
-\begin{cases}
-(c_t, \hat{a}_t), & \hat{a}_t \in \mathcal{L}, \\
-(c_t, \hat{a}_t, o_t), & \hat{a}_t \in \mathcal{A}.
-\end{cases}
+c_{t+1} = \mathcal{H}(c_t, a_t, o_t)
 ```
 
-据此，Agent 系统有四项核心特征：
+下一轮决策以更新后的 $`c_{t+1}`$ 为输入，由此形成闭环。SWE-agent [[4]](https://arxiv.org/abs/2405.15793) 提出的 ACI（智能体与计算机的交互接口）定义了可用的操作及其反馈形式。
 
-1. **目标条件化**：每一步决策都相对于任务目标 $`g`$，而不是无目标的文本续写。
-2. **闭环交互**：推理、行动与观察交错进行。纯思维链停留在文本内部，缺少环境接地，错误会沿推理链传播 [1]。
-3. **动态控制流**：下一步做什么由策略根据当前观察决定，而不是由预先写死的工作流图决定。
-4. **外部状态**：单次模型调用本身不保存跨步状态。长程一致性依赖上下文之外的记忆与环境状态 [2]。
+### 1.2 从任务执行到持续优化
 
-在 HotpotQA 与 FEVER 上，推理与外部检索交错抑制了纯思维链的幻觉与错误传播；在 ALFWorld 与 WebShop 上，该范式以少量上下文示例分别超过模仿学习与强化学习基线 34% 与 10% 的绝对成功率 [1]。
+Agent Loop 构成最小执行循环。围绕这一循环，系统可以按需引入记忆、多智能体协作、结果验证与持续优化。
 
-#### Agent、LLM、Harness 之间的关系
-
-三者不是同一对象。
-
-- **LLM** 是条件生成器，也是策略 $`\pi_\theta`$ 的载体。给定已经组装好的上下文，它提出推理文本或动作。HuggingGPT 把 LLM 刻画为控制器，负责任务规划、模型选择、执行编排与响应生成 [3]。Toolformer 从模型侧说明，工具使用的关键是决定何时调用、调用哪个接口、传入什么参数，以及如何把返回结果写入后续生成 [4]。LLM 本身不执行工具，也不持久保存环境状态。
-- **Harness** 是包裹 LLM 的运行时。它组装上下文、暴露动作接口、执行工具、格式化观察、读写记忆，并执行步数与终止约束。SWE-agent 把语言模型与计算机之间的这一接口称为 Agent-Computer Interface（ACI）：在固定底层模型时，命令是否简洁、反馈是否短而有信息、是否拦截非法编辑，都会改变任务成功率 [5]。在 SWE-bench 上，配备定制 ACI 的 SWE-agent 以 GPT-4 Turbo 达到 12.47% 的 pass@1 [5]。本文用 Harness 统称这一运行时；ACI 是其中面向环境的接口部分。上述论文并未使用 Harness 一词，该词是本文对运行时层的称呼。
-- **Agent** 是 LLM 与 Harness 组成、并置于环境中追求目标 $`g`$ 的闭环系统。LLM 负责提出，Harness 负责落地并回收观察，环境负责返回事实。
-
-三者的关系可以写成：
-
-```math
-\mathrm{Agent} = (\pi_\theta, \mathcal{H}), \qquad o_t = \mathcal{E}\bigl(s_t, \mathcal{H}(\hat{a}_t)\bigr).
-```
-
-其中 $`\mathcal{H}`$ 表示 Harness，$`\mathcal{E}`$ 表示环境，$`s_t`$ 表示环境状态。没有 Harness，LLM 只是单轮生成器；没有 LLM，Harness 只是固定编排的执行器。
-
-#### Agent 系统的能力边界与基本组成
-
-能力来自闭环，而不来自单次生成。系统能够完成需要多步检索、工具调用或环境操作的任务，前提是 Harness 能把动作变成环境可执行的操作，并把观察写回上下文。
-
-边界同样清楚：
-
-- 上下文窗口不能替代长期记忆。轨迹变长后，原始观察会挤占有效上下文 [6]。
-- 模型对自己是否完成任务的判断不可靠。缺少外部反馈时，内在自我纠错在推理任务上难以奏效，有时还会使结果变差 [7]。
-- 交互环境中的主要失败往往是步数耗尽后的重复动作，而不是单轮文本不够流畅。AgentBench 在 8 类环境中把这类失败记为任务轮次超限，且超过 90% 的此类轨迹在最后 10 轮出现高度重复 [6]。
-- 系统能力受工具接口、可观察状态和验证信号约束。接口设计本身就能改变固定模型的任务表现 [5]。
-
-基本组成包括：任务目标与规范；LLM；Harness（循环、上下文组装与 ACI）；工具与环境；记忆；验证器；以及用于跨任务改进的离线评测。单智能体是最小组成。当任务需要角色隔离或共享状态时，再扩展为 Swarm [8]。
-
-### 1.2 Agent 系统分层架构
-
-四层按时间尺度划分。Agent Loop 处理单次任务内的下一步，Swarm & Memory 处理跨步与跨角色的状态，Outer Loop & Verifier 处理一次尝试是否成立，Hillclimbing 处理系统本身是否变好。
-
-| 层次 | 核心职责 | 解决的问题 |
+| 核心机制 | 职责与交互 | 章节 |
 | --- | --- | --- |
-| Agent Loop | 推理、决策与行动 | 如何自主完成任务 |
-| Swarm & Memory | 多智能体协作与知识管理 | 如何扩展任务处理能力与积累经验 |
-| Outer Loop & Verifier | 实验执行、结果验证与反馈 | 如何通过多轮尝试获得更优结果 |
-| Hillclimbing | 系统评估与持续优化 | 如何持续提升 Agent 系统自身能力 |
+| Agent Loop | Harness 驱动模型推理和工具执行，根据环境反馈更新任务状态，直至产出结果或触发停止条件 [[1]](https://arxiv.org/abs/2210.03629)。 | 第 2 章 |
+| Memory | 保存并检索可复用的经验，为后续决策提供依据 [[5]](https://arxiv.org/abs/2304.03442)。 | 第 3 章 |
+| Swarm | 多个 Agent 分担任务，交换中间结果并汇总产物 [[6]](https://arxiv.org/abs/2308.00352)。 | 第 4 章 |
+| Outer Loop 与 Verifier | 验证器检查执行过程与候选结果。外循环决定是否接受结果，或把反馈带入下一次尝试 [[7]](https://arxiv.org/abs/2303.11366)。 | 第 5 章 |
+| Hillclimbing | 在统一条件下比较候选版本，保留收益稳定的改动。优化对象可以是 Agent 的提示和流程 [[8]](https://arxiv.org/abs/2310.03714)[[9]](https://arxiv.org/abs/2507.19457)，也可以是外部系统。 | 第 6 章 |
 
-**Agent Loop** 在推理、行动与观察之间推进，直到终止或预算耗尽 [1]。动作接口属于 Harness，机制见第 2 章。
-
-**Swarm & Memory** 保存跨步状态。单智能体记忆把观察写入外部存储并按需检索 [2]；多智能体则通过结构化产物与共享消息协作 [8]。单智能体记忆见第 3 章，多智能体协作见第 4 章。
-
-**Outer Loop & Verifier** 在一次尝试结束后判定通过、修补或重试。Reflexion 把评估结果写成语言反思并写入情景记忆 [9]；验证应尽量依据工具与执行结果 [10]，因为缺少外部反馈的自我纠错并不可靠 [7]。机制见第 5 章。
-
-**Hillclimbing** 在固定评测上改进系统本身，例如按指标编译提示流水线 [11]，或把文本反馈回传到提示与工具说明 [12]。机制见第 6 章。
-
-### 1.3 各层之间的交互关系
-
-#### 控制流、数据流与反馈机制
-
-控制流自上而下启动，自下而上返回。外循环启动一次尝试；Agent Loop 逐步决定思考、调用工具或终止；需要协作时，Swarm 把子任务分给不同角色。验证器不替代循环内的逐步决策，只在尝试结束后给出通过或失败。
-
-数据流有三类：
-
-- **循环内**：Harness 把目标、检索到的记忆和最近观察组装成 $`c_t`$，LLM 输出 $`\hat{a}_t`$，环境返回 $`o_t`$。
-- **跨角色**：共享记忆传递已确认的中间产物，而不是把全部私有轨迹互相倾倒 [8]。
-- **跨尝试**：验证反馈写入记忆，供下一轮循环读取 [9]。
-
-反馈分两级。循环内反馈是环境观察，用于决定下一步。循环外反馈是验证结果，用于决定接受、修补或重试。Hillclimbing 读取的是多次任务上的汇总指标，而不是单条轨迹。
-
-```mermaid
-flowchart TB
-  G[任务目标 g] --> OL[Outer Loop]
-  OL -->|启动一次尝试| AL[Agent Loop]
-  AL -->|组装上下文| LLM[LLM 策略]
-  LLM -->|动作| H[Harness]
-  H -->|执行| E[环境]
-  E -->|观察| H
-  H -->|写回上下文| AL
-  AL <-->|检索 / 写入| MEM[Swarm and Memory]
-  AL -->|候选产物| V[Verifier]
-  V -->|通过| OUT[交付]
-  V -->|失败反馈| MEM
-  V -->|修补或重试| OL
-  OUT --> HC[Hillclimbing]
-  HC -->|更新提示、接口、记忆与验证策略| H
-  HC -->|更新验证策略| V
-```
-
-#### 单次任务执行、跨轮次迭代与跨任务演进的关系
-
-三个时间尺度相互嵌套。
-
-| 尺度 | 负责层次 | 一次推进改变什么 | 结束条件 |
-| --- | --- | --- | --- |
-| 单次任务执行 | Agent Loop，必要时加上 Swarm & Memory | 当前轨迹与环境状态 | 给出候选产物，或步数耗尽 |
-| 跨轮次迭代 | Outer Loop & Verifier | 同一任务的下一次尝试及其反思 | 验证通过，或重试预算耗尽 |
-| 跨任务演进 | Hillclimbing | 提示、接口、记忆策略、验证顺序或编排 | 达到预设目标、总预算耗尽，或各主要方向均已停滞 |
-
-单次执行失败，首先进入外循环，而不是直接改写系统。只有同类失败在固定评测上反复出现，才进入 Hillclimbing。Hillclimbing 改过的 Harness、记忆或验证器，会成为后续每一次单任务执行的固定条件。
+外循环围绕当前任务调整下一次尝试，持续爬坡则决定哪些改动值得保留到后续版本。
 
 ---
 
@@ -143,7 +51,7 @@ Agent 持续进行模型推理、工具执行、环境反馈与状态更新的�
 
 模型根据任务目标和每次操作的结果决定下一步动作，直至任务完成或满足终止条件。
 
-ReAct 把上述过程写成推理与行动的交错：每一步依据当前上下文和任务目标选择动作；属于语言空间的动作只更新上下文，属于工具空间的动作作用于环境并换回观察，直到给出结果或达到步数上限 [1]。SWE-agent 把连接模型与计算机的接口称为 Agent-Computer Interface（ACI）。它建立在 Linux shell 之上，把搜索、文件查看、区间编辑和常用命令组织成少量紧凑动作，并要求观察简短且信息密度高；在 SWE-bench 完整测试集（2,294 题）上，定制 ACI 配合 GPT-4 Turbo 达到 12.47% 的 pass@1 [5]。CodeAct 把外部动作写成可执行代码，使单轮动作可以组合多个工具、编写控制流，并依据执行输出与报错继续修改。在 API-Bank 与包含 82 个多工具复合任务的 M3ToolEval 上，`gpt-4-1106-preview` 较次优的文本动作格式取得 20.7 个百分点的绝对成功率提升，达到 74.4%，平均交互轮次同时减少 2.1 轮 [13]。AgentBench 在 8 类交互环境中把步数耗尽记为任务轮次超限，且这是评测模型最主要的失败原因；超过 90% 的此类轨迹在最后 10 轮出现高度重复 [6]。
+ReAct 把上述过程写成推理与行动的交错：每一步依据当前上下文和任务目标选择动作；属于语言空间的动作只更新上下文，属于工具空间的动作作用于环境并换回观察，直到给出结果或达到步数上限 [1]。SWE-agent 把连接模型与计算机的接口称为 Agent-Computer Interface（ACI）。它建立在 Linux shell 之上，把搜索、文件查看、区间编辑和常用命令组织成少量紧凑动作，并要求观察简短且信息密度高；在 SWE-bench 完整测试集（2,294 题）上，定制 ACI 配合 GPT-4 Turbo 达到 12.47% 的 pass@1 [4]。CodeAct 把外部动作写成可执行代码，使单轮动作可以组合多个工具、编写控制流，并依据执行输出与报错继续修改。在 API-Bank 与包含 82 个多工具复合任务的 M3ToolEval 上，`gpt-4-1106-preview` 较次优的文本动作格式取得 20.7 个百分点的绝对成功率提升，达到 74.4%，平均交互轮次同时减少 2.1 轮 [10]。AgentBench 在 8 类交互环境中把步数耗尽记为任务轮次超限，且这是评测模型最主要的失败原因；超过 90% 的此类轨迹在最后 10 轮出现高度重复 [11]。
 
 ### 2.2 Harness（Agent 运行时框架）
 
@@ -169,7 +77,7 @@ flowchart TD
 
 以运行测试为例，模型返回一条调用 Bash 的请求，参数为 go test ./...。Harness 在项目目录中执行命令，将退出码和报错信息写入 Session，并在下一次调用模型 API 时带上相关结果。模型据此决定修改代码、检查环境，还是结束任务。
 
-本文用 Harness 统称这一运行时；SWE-agent 的 ACI 是其中面向环境的接口部分。上述论文并未使用 Harness 一词 [5]。HuggingGPT 把大语言模型写成控制器，由它负责任务规划、模型选择、执行编排与响应生成 [3]。Toolformer 从模型侧说明，工具使用的关键是决定何时调用、调用哪个接口、传入什么参数，以及如何把返回结果写入后续生成 [4]。当候选接口达到上万时，不宜把全部文档写入上下文。ToolLLM 汇集 RapidAPI 上 16,464 个真实 API，并在进入决策前用检索器筛选候选子集；向微调后的 ToolLLaMA 只提供检索得到的 Top-5 API 时，通过率为 67.3%，高于直接提供真值 API 集合的 66.7% [14]。Generative Agents 按近因、重要性和相关性从记忆流中检索记录 [2]。
+本文用 Harness 统称这一运行时；SWE-agent 的 ACI 是其中面向环境的接口部分。上述论文并未使用 Harness 一词 [4]。HuggingGPT 把大语言模型写成控制器，由它负责任务规划、模型选择、执行编排与响应生成 [2]。Toolformer 从模型侧说明，工具使用的关键是决定何时调用、调用哪个接口、传入什么参数，以及如何把返回结果写入后续生成 [3]。当候选接口达到上万时，不宜把全部文档写入上下文。ToolLLM 汇集 RapidAPI 上 16,464 个真实 API，并在进入决策前用检索器筛选候选子集；向微调后的 ToolLLaMA 只提供检索得到的 Top-5 API 时，通过率为 67.3%，高于直接提供真值 API 集合的 66.7% [12]。Generative Agents 按近因、重要性和相关性从记忆流中检索记录 [5]。
 
 ### 2.3 Context、Session 与 Memory
 
@@ -183,7 +91,7 @@ flowchart TD
 
 例如，一份完整的测试日志可以保存在 Session 中，本轮 Context 只选取失败用例和相关报错。排查后确认的项目测试命令则可以写入 Memory，供以后的任务复用。
 
-AgentBench 把上下文超限单列为失败类型，说明不断追加的原始观察会超出上下文窗口 [6]。SeCom 在 LOCOMO 与 Long-MT-Bench+ 上优于按单轮、整段会话以及若干摘要方法构造的记忆基线，说明记忆单元的粒度会同时影响检索和回答 [15]。MemoryBank 把长期记忆分成对话原文、事件摘要和用户画像，并用稠密检索与受遗忘曲线启发的更新来维护 [16]。
+AgentBench 把上下文超限单列为失败类型，说明不断追加的原始观察会超出上下文窗口 [11]。SeCom 在 LOCOMO 与 Long-MT-Bench+ 上优于按单轮、整段会话以及若干摘要方法构造的记忆基线，说明记忆单元的粒度会同时影响检索和回答 [13]。MemoryBank 把长期记忆分成对话原文、事件摘要和用户画像，并用稠密检索与受遗忘曲线启发的更新来维护 [14]。
 
 ### 2.4 Agent Loop 的外围增强能力
 
@@ -193,11 +101,11 @@ Streaming（流式输出） 调用模型 API 时，Harness 可以逐段接收响
 
 Compaction（上下文压缩） 当会话历史接近上下文窗口上限时，Harness 可以将早期记录压缩为摘要，保留任务目标、关键约束、已修改的文件和待解决的问题。后续调用使用摘要和近期消息，需要核对细节时再读取原始文件或日志。
 
-SWE-agent 的上下文管理从完整交互记录中选出下一轮实际输入 [5]。LongLLMLingua 针对长提示做与问题相关的压缩：在 NaturalQuestions 上，它以约 4 倍更少的 token，将 GPT-3.5-Turbo 的表现最多提升 21.4% [17]。
+SWE-agent 的上下文管理从完整交互记录中选出下一轮实际输入 [4]。LongLLMLingua 针对长提示做与问题相关的压缩：在 NaturalQuestions 上，它以约 4 倍更少的 token，将 GPT-3.5-Turbo 的表现最多提升 21.4% [15]。
 
 Prompt Caching（提示词缓存） 相邻两轮模型请求通常包含相同的系统指令、工具定义和历史消息。推理服务命中相同的输入前缀时，可以复用对应的 KV Cache，减少重复的 Prefill 计算。
 
-KVFlow 在多智能体工作流上进一步按即将执行的 Agent 管理这些前缀缓存；相对带分层 radix cache 的 SGLang，它在单条长提示工作流上最高加速 1.83 倍，在大量并发工作流上最高加速 2.19 倍 [18]。
+KVFlow 在多智能体工作流上进一步按即将执行的 Agent 管理这些前缀缓存；相对带分层 radix cache 的 SGLang，它在单条长提示工作流上最高加速 1.83 倍，在大量并发工作流上最高加速 2.19 倍 [16]。
 
 以一份 20,000 Token 的测试日志为例，两种优化的效果有所不同。
 
@@ -210,13 +118,13 @@ KVFlow 在多智能体工作流上进一步按即将执行的 Agent 管理这些
 
 Sandbox（沙箱） Sandbox 为工具提供受限制的执行环境，控制工具可以访问的文件、网络和系统资源。例如，Agent 可以在项目目录中修改代码和运行测试，同时限制测试进程读取项目以外的敏感文件。
 
-OSWorld 用虚拟机提供可重置的隔离计算机环境，避免任务执行不可逆地改动宿主机 [19]。SWE-agent 在 Docker 容器中执行命令，以保证运行可复现和安全 [5]。AgentDojo 表明，外部工具返回的数据可能挟持 Agent 去执行并非用户意图的操作；其简单工具过滤防御把攻击成功率降到 7.5% [20]。
+OSWorld 用虚拟机提供可重置的隔离计算机环境，避免任务执行不可逆地改动宿主机 [17]。SWE-agent 在 Docker 容器中执行命令，以保证运行可复现和安全 [4]。AgentDojo 表明，外部工具返回的数据可能挟持 Agent 去执行并非用户意图的操作；其简单工具过滤防御把攻击成功率降到 7.5% [18]。
 
 Subagent（子智能体） 主 Agent 可以将相对独立的任务委派给子 Agent。例如，主 Agent 负责修复 Session ID 解析逻辑，子 Agent 同时检查其他模块是否存在类似问题，最后返回涉及的文件和检查结论。
 
 每个子 Agent 都可以在独立的上下文中运行自己的 Agent Loop。多个 Agent 如何分工、传递结果和共享记忆，将在第 4 章展开。
 
-Chain of Agents 让多个 worker 各自处理一段较短上下文，再由 manager 汇总；在问答、摘要和代码补全上，相对 RAG、全上下文和其他多智能体基线最高提升约 10% [21]。HuggingGPT 则由控制器把子任务分派给不同模型执行 [3]。
+Chain of Agents 让多个 worker 各自处理一段较短上下文，再由 manager 汇总；在问答、摘要和代码补全上，相对 RAG、全上下文和其他多智能体基线最高提升约 10% [19]。HuggingGPT 则由控制器把子任务分派给不同模型执行 [2]。
 
 ---
 
@@ -232,25 +140,25 @@ Formation（记忆形成） 从当前上下文中提取值得跨会话复用的�
 
 工程上，Harness 可以用静态规则提取固定字段，或调用小型语言模型归纳对话和工具执行结果。采用向量检索时，还需用 Embedding 模型将记忆编码为向量并建立索引。
 
-Generative Agents 把记忆流写成一组记忆对象，每条记录包含自然语言描述、创建时间和最近访问时间；最基本的记录是角色直接感知到的观察 [2]。MemoryBank 同时保存带时间戳的对话原文、事件摘要和用户画像 [16]。SeCom 在 LOCOMO 与 Long-MT-Bench+ 上优于按单轮、整段会话以及若干摘要方法构造的记忆基线，说明写入时的切分粒度会同时影响后续检索和回答 [15]。
+Generative Agents 把记忆流写成一组记忆对象，每条记录包含自然语言描述、创建时间和最近访问时间；最基本的记录是角色直接感知到的观察 [5]。MemoryBank 同时保存带时间戳的对话原文、事件摘要和用户画像 [14]。SeCom 在 LOCOMO 与 Long-MT-Bench+ 上优于按单轮、整段会话以及若干摘要方法构造的记忆基线，说明写入时的切分粒度会同时影响后续检索和回答 [13]。
 
 Retrieval（记忆检索） 根据当前任务，从长期记忆中找出相关记录。
 
 工程上，Harness 先按用户或项目限定检索范围，再用关键词匹配，或用 Embedding 模型将查询编码为向量，按相似度召回候选记忆。候选较多时，可用 Reranker 逐条评估相关性并重新排序。
 
-Generative Agents 的检索分数由近因、重要性和相关性加权得到；三项先归一化到 $`[0,1]`$，论文实现中三个权重都取 1，排在前面且能放入上下文窗口的记忆进入提示 [2]。当答案依赖多段材料之间的联系时，单次向量检索容易只取回其中一段。HippoRAG 用语言模型把语料写成知识图谱，再以查询中的实体为种子运行 Personalized PageRank，在一次检索中完成多跳查找 [22]。在 2WikiMultiHopQA 上，取前 5 条结果时，全部支撑段落都被找回的比例 AR@5 为 75.7%，ColBERTv2 为 37.1% [22]。
+Generative Agents 的检索分数由近因、重要性和相关性加权得到；三项先归一化到 $`[0,1]`$，论文实现中三个权重都取 1，排在前面且能放入上下文窗口的记忆进入提示 [5]。当答案依赖多段材料之间的联系时，单次向量检索容易只取回其中一段。HippoRAG 用语言模型把语料写成知识图谱，再以查询中的实体为种子运行 Personalized PageRank，在一次检索中完成多跳查找 [20]。在 2WikiMultiHopQA 上，取前 5 条结果时，全部支撑段落都被找回的比例 AR@5 为 75.7%，ColBERTv2 为 37.1% [20]。
 
 Injection（记忆注入） 将选中的记忆加入模型上下文，供模型在本轮推理时使用。
 
 工程上，Harness 可以将固定的项目约定放在提示词前部，将动态检索结果放在当前请求附近。如果 Agent 主动调用检索工具，Harness 则将结果作为工具消息追加到下一轮输入中。
 
-Generative Agents 把检索到的记忆放入当前提示，角色据此回答 [2]。注入之后，模型仍要正确使用这些记录。这一点放到 3.3，用长程对话评测来检验。
+Generative Agents 把检索到的记忆放入当前提示，角色据此回答 [5]。注入之后，模型仍要正确使用这些记录。这一点放到 3.3，用长程对话评测来检验。
 
 Evolution（记忆演化） 根据用户纠正和新的执行结果修订已有记忆，避免后续任务沿用过时信息。
 
 工程上，系统先检索同一范围内的相关记录，再用规则或语言模型比对新旧内容，合并重复记录、更新已变更的事实，或将旧记录标记为失效。采用向量检索时，还需同步更新索引。
 
-MemoryBank 用受遗忘曲线启发的更新维护长期记忆：一条记忆被再次召回时强度增加，经过的时间增加则保留比例下降 [16]。A-MEM 在写入新记忆并建立连接后，会按新记忆更新邻近旧记录的上下文、关键词和标签 [23]。在 LoCoMo 问答上，论文报告 A-MEM 在 GPT 类模型的多跳任务上至少达到对照方法的两倍 [23]。
+MemoryBank 用受遗忘曲线启发的更新维护长期记忆：一条记忆被再次召回时强度增加，经过的时间增加则保留比例下降 [14]。A-MEM 在写入新记忆并建立连接后，会按新记忆更新邻近旧记录的上下文、关键词和标签 [21]。在 LoCoMo 问答上，论文报告 A-MEM 在 GPT 类模型的多跳任务上至少达到对照方法的两倍 [21]。
 
 ### 3.2 OpenCode 的记忆机制
 
@@ -271,9 +179,9 @@ MemoryBank 用受遗忘曲线启发的更新维护长期记忆：一条记忆被
 - LoCoMo 通过长对话中的单跳、多跳和时间推理问题，考察 Agent 能否找回历史细节并结合多段信息作答。
 - LongMemEval 通过多次会话考察信息提取、跨会话推理、时间推理、知识更新，以及信息不足时能否明确表示无法回答。
 
-LoCoMo 包含 10 段很长的对话，平均约 600 轮、16K token，最多跨越 32 个会话。问答之外，它还评测事件摘要和多模态对话。问答分成单跳、多跳、时间推理、开放域知识和对抗性问题五类，答案用 F1 计分；检索模型另外报告 Recall@$`k`$ [24]。论文报告，长上下文模型与 RAG 能使问答表现提升 12%–20%，但仍比人类低 36%；在时间推理上低 41%。128K 上下文的 GPT-4-turbo 总体 F1 为 51.6，人类为 87.9 [24]。
+LoCoMo 包含 10 段很长的对话，平均约 600 轮、16K token，最多跨越 32 个会话。问答之外，它还评测事件摘要和多模态对话。问答分成单跳、多跳、时间推理、开放域知识和对抗性问题五类，答案用 F1 计分；检索模型另外报告 Recall@$`k`$ [22]。论文报告，长上下文模型与 RAG 能使问答表现提升 12%–20%，但仍比人类低 36%；在时间推理上低 41%。128K 上下文的 GPT-4-turbo 总体 F1 为 51.6，人类为 87.9 [22]。
 
-LongMemEval 有 500 道人工编写的问题，标准设置包括约 115k token 的 LONGMEMEVAL_S，以及约 500 个会话、150 万 token 的 LONGMEMEVAL_M。论文把长期记忆拆成索引、检索和阅读三个阶段，检索报告 Recall@$`k`$ 与 NDCG@$`k`$，最终回答用准确率计分 [25]。商业记忆助手和长上下文模型在持续交互中记忆信息时，准确率下降约 30%。在 LONGMEMEVAL_S 上，GPT-4o 只阅读证据会话时准确率为 0.870，阅读全部历史后降到 0.606 [25]。把会话拆成轮次、用抽出的事实扩展索引键，以及按时间扩展查询，都能提高召回和问答准确率；其中用用户事实扩展索引键，在各模型上平均使 Recall@$`k`$ 提高 9.4%，最终准确率提高 5.4% [25]。
+LongMemEval 有 500 道人工编写的问题，标准设置包括约 115k token 的 LONGMEMEVAL_S，以及约 500 个会话、150 万 token 的 LONGMEMEVAL_M。论文把长期记忆拆成索引、检索和阅读三个阶段，检索报告 Recall@$`k`$ 与 NDCG@$`k`$，最终回答用准确率计分 [23]。商业记忆助手和长上下文模型在持续交互中记忆信息时，准确率下降约 30%。在 LONGMEMEVAL_S 上，GPT-4o 只阅读证据会话时准确率为 0.870，阅读全部历史后降到 0.606 [23]。把会话拆成轮次、用抽出的事实扩展索引键，以及按时间扩展查询，都能提高召回和问答准确率；其中用用户事实扩展索引键，在各模型上平均使 Recall@$`k`$ 提高 9.4%，最终准确率提高 5.4% [23]。
 
 常用指标
 
@@ -285,7 +193,7 @@ LongMemEval 有 500 道人工编写的问题，标准设置包括约 115k token 
 | 最终回答 | F1（答案匹配度） | 根据预测答案与参考答案重合的词计算精确率和召回率，再取两者的调和平均值。 |
 | 最终回答 | Accuracy（问答准确率） | 按评测标准判定为回答正确的问题数，占全部问题数的比例。 |
 
-上表是这五项指标的定义。LoCoMo 的问答主指标是 F1，检索侧报告 Recall@$`k`$ [24]。LongMemEval 的检索侧报告 Recall@$`k`$ 与 NDCG@$`k`$，最终回答由 GPT-4o 按题目类型判定，论文的元评测显示该判定与人工专家的一致率超过 97% [25]。MRR 衡量第一条相关结果排得是否靠前；这两篇记忆评测论文的主实验没有把它列为报告指标。
+上表是这五项指标的定义。LoCoMo 的问答主指标是 F1，检索侧报告 Recall@$`k`$ [22]。LongMemEval 的检索侧报告 Recall@$`k`$ 与 NDCG@$`k`$，最终回答由 GPT-4o 按题目类型判定，论文的元评测显示该判定与人工专家的一致率超过 97% [23]。MRR 衡量第一条相关结果排得是否靠前；这两篇记忆评测论文的主实验没有把它列为报告指标。
 
 ---
 
@@ -300,7 +208,7 @@ Swarm（多智能体协作） 是指多个 Agent 围绕同一目标，各自运�
 - 分层委派（Nested Subagents） 子 Agent 可以继续拆分任务并委派给下一级 Agent，结果逐层汇总。
 - 代码编排（Code Orchestration） 开发者用代码预先定义任务依赖、执行顺序和分支条件，由程序调度各个 Agent。
 
-HuggingGPT 把大语言模型写成控制器，由它负责任务规划、模型选择、执行编排与响应生成 [3]。MetaGPT 用角色分工和结构化文档组织软件开发协作 [8]。下面四节分别对应调度权在主 Agent、同级成员、多层委派和预定义程序时的做法。
+HuggingGPT 把大语言模型写成控制器，由它负责任务规划、模型选择、执行编排与响应生成 [2]。MetaGPT 用角色分工和结构化文档组织软件开发协作 [6]。下面四节分别对应调度权在主 Agent、同级成员、多层委派和预定义程序时的做法。
 
 ### 4.1 中心化调度（Supervisor）
 
@@ -310,7 +218,7 @@ HuggingGPT 把大语言模型写成控制器，由它负责任务规划、模型
 
 控制权移交（Handoff） 在 OpenAI Agents SDK 中，Agent as Tool 和 Handoff 都可以通过工具调用触发。前者由子 Agent 返回结果，主 Agent 继续决策。后者由接收方接管后续任务，控制权不会自动返回原调用者。
 
-Puppeteer 把多智能体协作写成由中央编排器驱动的序贯决策：每一步由编排器按当前任务状态选择一个 Agent 执行，再更新全局状态。编排器用强化学习训练，奖励同时考虑解答质量和计算成本 [26]。在 Titan 设置下，Puppeteer 的平均分从初始阶段的 0.6893 升到演化后的 0.7731 [26]。Chain of Agents 则让多个 worker 各自处理一段较短上下文，再由 manager 汇总；在问答、摘要和代码补全上，相对 RAG、全上下文和其他多智能体基线最高提升约 10% [21]。这两种做法都把最终汇总留给上层，子 Agent 负责局部执行。
+Puppeteer 把多智能体协作写成由中央编排器驱动的序贯决策：每一步由编排器按当前任务状态选择一个 Agent 执行，再更新全局状态。编排器用强化学习训练，奖励同时考虑解答质量和计算成本 [24]。在 Titan 设置下，Puppeteer 的平均分从初始阶段的 0.6893 升到演化后的 0.7731 [24]。Chain of Agents 则让多个 worker 各自处理一段较短上下文，再由 manager 汇总；在问答、摘要和代码补全上，相对 RAG、全上下文和其他多智能体基线最高提升约 10% [19]。这两种做法都把最终汇总留给上层，子 Agent 负责局部执行。
 
 ### 4.2 共享任务板的团队协作（Agent Teams）
 
@@ -318,7 +226,7 @@ Puppeteer 把多智能体协作写成由中央编排器驱动的序贯决策：�
 
 工程实现 以 Claude Code 的实验性功能 Agent Teams 为例，负责人可以创建任务、指定依赖关系并将任务分配给成员。具备任务管理工具的成员也可以自行认领未分配且依赖已满足的任务。成员各自维护上下文，共享任务板记录进度，详细数据通过消息或文件传递。
 
-AgentVerse 把协作分成专家招募、协作决策、行动执行和评估四个阶段。招募者按目标生成角色描述；协作决策可以是水平结构，各成员分别给出决策再汇总，也可以是垂直结构，由一名求解者提出方案、其他成员评审 [27]。在 GPT-4 的逻辑网格题上，Group 设置为 66.5，高于单独 CoT 的 59.5；论文同时报告，GPT-3.5-Turbo 的 Group 设置在三项任务中的两项低于 Solo，约 10% 的 MGSM 错误来自成员被错误反馈带偏 [27]。MetaGPT 把消息发布到共享消息池，角色只订阅与自己职责相关的消息 [8]。CAMEL 用角色扮演组织两名 Agent 往返协作，直到用户角色判定任务完成 [28]。多智能体辩论让多个实例先独立作答，再根据他人的回答修正自己的答案；在 ChatGPT、3 个辩论者和 2 轮辩论的设置下，GSM8K 准确率为 85.0%，单模型直接作答为 77.0% [29]。
+AgentVerse 把协作分成专家招募、协作决策、行动执行和评估四个阶段。招募者按目标生成角色描述；协作决策可以是水平结构，各成员分别给出决策再汇总，也可以是垂直结构，由一名求解者提出方案、其他成员评审 [25]。在 GPT-4 的逻辑网格题上，Group 设置为 66.5，高于单独 CoT 的 59.5；论文同时报告，GPT-3.5-Turbo 的 Group 设置在三项任务中的两项低于 Solo，约 10% 的 MGSM 错误来自成员被错误反馈带偏 [25]。MetaGPT 把消息发布到共享消息池，角色只订阅与自己职责相关的消息 [6]。CAMEL 用角色扮演组织两名 Agent 往返协作，直到用户角色判定任务完成 [26]。多智能体辩论让多个实例先独立作答，再根据他人的回答修正自己的答案；在 ChatGPT、3 个辩论者和 2 轮辩论的设置下，GSM8K 准确率为 85.0%，单模型直接作答为 77.0% [27]。
 
 ### 4.3 分层委派（Nested Subagents）
 
@@ -336,7 +244,7 @@ flowchart TD
 
 工程实现 OpenCode 可以通过 subagent_depth 限制委派深度。例如，设为 2 时，允许主 Agent 下方有两层子 Agent。具体角色还需具备创建子 Agent 的权限。实际部署时也可以限制并行任务数和总 Token 预算，控制多层调用的开销。
 
-分层委派把 4.1 的调度关系向下延伸：每一层对上是执行者，对下是调度者。HuggingGPT 的控制器负责把子任务分派出去并汇总模型结果 [3]；Puppeteer 同样由上层按状态选择下一步由谁执行 [26]。深度增加后，下层结论要逐级回到主 Agent，中间层漏传约束或提前结束，都会让上层拿到不完整的结果。
+分层委派把 4.1 的调度关系向下延伸：每一层对上是执行者，对下是调度者。HuggingGPT 的控制器负责把子任务分派出去并汇总模型结果 [2]；Puppeteer 同样由上层按状态选择下一步由谁执行 [24]。深度增加后，下层结论要逐级回到主 Agent，中间层漏传约束或提前结束，都会让上层拿到不完整的结果。
 
 ### 4.4 代码编排（Code Orchestration）
 
@@ -344,9 +252,9 @@ flowchart TD
 
 工程实现 在 Python 中，可以用 asyncio.gather 并行调用相互独立的 Agent，等结果全部返回后再交给下游 Agent 汇总。存在依赖关系时，程序根据上游输出决定下一步调用哪个 Agent。
 
-ChatDev 用对话链把软件开发分成设计、编码和测试。每个子任务由一名指导者和一名助手多轮对话，直到形成可交给下一阶段的文本或代码。沟通去幻觉要求助手在正式回复前先向指导者追问细节。在其软件开发评测中，完整系统的 Quality 为 0.3953；去掉沟通去幻觉后降为 0.3094 [30]。这种阶段顺序由流程预先规定，阶段内部仍由 Agent 对话完成。
+ChatDev 用对话链把软件开发分成设计、编码和测试。每个子任务由一名指导者和一名助手多轮对话，直到形成可交给下一阶段的文本或代码。沟通去幻觉要求助手在正式回复前先向指导者追问细节。在其软件开发评测中，完整系统的 Quality 为 0.3953；去掉沟通去幻觉后降为 0.3094 [28]。这种阶段顺序由流程预先规定，阶段内部仍由 Agent 对话完成。
 
-协作失败往往出在交接上。MAST 分析了 7 个多智能体框架的 1,642 条轨迹，失败率为 41%–86.7%。论文同时说明，这些系统跑在不同基准上，失败率不能直接横向比较 [31]。三类失败中，系统设计问题占 44.2%，智能体间失配占 32.3%，任务验证占 23.5%。与分工和通信直接相关的模式包括步骤重复 15.7%、不知道终止条件 12.4%、对话历史丢失 2.8%、扣留信息 0.8% [31]。论文指出，不知道终止条件和扣留信息几乎只出现在失败轨迹中 [31]。
+协作失败往往出在交接上。MAST 分析了 7 个多智能体框架的 1,642 条轨迹，失败率为 41%–86.7%。论文同时说明，这些系统跑在不同基准上，失败率不能直接横向比较 [29]。三类失败中，系统设计问题占 44.2%，智能体间失配占 32.3%，任务验证占 23.5%。与分工和通信直接相关的模式包括步骤重复 15.7%、不知道终止条件 12.4%、对话历史丢失 2.8%、扣留信息 0.8% [29]。论文指出，不知道终止条件和扣留信息几乎只出现在失败轨迹中 [29]。
 
 ---
 
@@ -354,13 +262,13 @@ ChatDev 用对话链把软件开发分成设计、编码和测试。每个子任
 
 Agent Loop 或 Swarm 负责生成候选改动，Verifier 根据验收标准检查结果，Outer Loop 决定是否接受、重试或回滚。在递归自我改进（RSI）系统中，验证还要覆盖多轮合入后的累积影响，并将新发现的问题转化为后续可复用的检查项。
 
-Reflexion 把一次尝试之后的评估写成语言反馈，并写入情景记忆，供后续试验使用 [9]。Huang 等人指出，缺少外部反馈时，模型难以纠正自己的推理，有时改完更差 [7]。因此验收标准由 Verifier 执行，Outer Loop 只根据检查结果做判定。
+Reflexion 把一次尝试之后的评估写成语言反馈，并写入情景记忆，供后续试验使用 [7]。Huang 等人指出，缺少外部反馈时，模型难以纠正自己的推理，有时改完更差 [30]。因此验收标准由 Verifier 执行，Outer Loop 只根据检查结果做判定。
 
 ### 5.1 单轮验证流程
 
 以推理引擎优化为例，开发 Agent 提交补丁，独立 QA 负责复核，Harness 控制评测环境并按预先确定的规则作出判定。
 
-Self-Refine 用同一模型完成生成、反馈和改写，在对话、代码、数学等 7 类任务上平均约有 20% 的绝对提升 [32]。这种改写可以产生下一份候选补丁；是否通过，仍由下面的门禁、实验和独立 QA 判定。
+Self-Refine 用同一模型完成生成、反馈和改写，在对话、代码、数学等 7 类任务上平均约有 20% 的绝对提升 [31]。这种改写可以产生下一份候选补丁；是否通过，仍由下面的门禁、实验和独立 QA 判定。
 
 ![图 5-1 单轮验证流程](figures/fig-5-1.png)
 
@@ -378,7 +286,7 @@ Self-Refine 用同一模型完成生成、反馈和改写，在对话、代码�
 
 先用小批量请求试跑，通过算子调用计数、日志或 Profiler 确认目标请求实际走了哪条执行路径。如果开启了优化开关，但所有请求都回退到旧算子，就暂停压测，检查输入形状和生效条件。即使此时吞吐有所提升，也不能归因于新算子。
 
-CRITIC 在给出初稿后调用搜索引擎、代码解释器等工具核对，再按验证、纠正、再验证迭代 [10]。路径计数、日志和 Profiler 在这里起同样的作用：先确认改动确实生效，再解释性能数字。
+CRITIC 在给出初稿后调用搜索引擎、代码解释器等工具核对，再按验证、纠正、再验证迭代 [32]。路径计数、日志和 Profiler 在这里起同样的作用：先确认改动确实生效，再解释性能数字。
 
 04 实验结束后 · 精度与性能验收
 
@@ -435,7 +343,7 @@ RSI 每轮发现的新问题都可以成为候选检查项（Check）。验证�
 
 Hillclimbing 是一种局部搜索方法。Agent 围绕当前最优版本提出改动，通过实验比较候选版本与当前版本的表现。只有候选版本满足约束且收益可复现，才用它替换当前版本，继续下一轮优化。
 
-单次任务是否做对，仍由第 5 章判定。这里替换的是后续任务都会用到的系统版本。DSPy 按指标编译提示流水线 [11]，TextGrad 把文本反馈回传到提示与代码等部件 [12]；候选是否留下，仍要回到同一评测上与当前版本比较。
+单次任务是否做对，仍由第 5 章判定。这里替换的是后续任务都会用到的系统版本。DSPy 按指标编译提示流水线 [8]，TextGrad 把文本反馈回传到提示与代码等部件 [36]；候选是否留下，仍要回到同一评测上与当前版本比较。
 
 ### 6.1 单轮爬坡流程
 
@@ -447,13 +355,13 @@ Hillclimbing 是一种局部搜索方法。Agent 围绕当前最优版本提出�
 
 图 6-1 持续爬坡流程。未停止时，尚未解决的问题回到下一轮分析。
 
-搜索前固定指标和约束，后面的分数才能比较。AgentBench 在 8 类交互环境中评测智能体，并把步数耗尽记为任务轮次超限 [6]。WebArena 按功能正确性判定网页任务是否完成；其最佳 GPT-4 智能体的端到端成功率为 14.41%，人类为 78.24% [36]。初始基线与当前基线的分工与第 5 章一致：前者衡量累计收益，后者衡量本轮增量。
+搜索前固定指标和约束，后面的分数才能比较。AgentBench 在 8 类交互环境中评测智能体，并把步数耗尽记为任务轮次超限 [11]。WebArena 按功能正确性判定网页任务是否完成；其最佳 GPT-4 智能体的端到端成功率为 14.41%，人类为 78.24% [37]。初始基线与当前基线的分工与第 5 章一致：前者衡量累计收益，后者衡量本轮增量。
 
 ### 6.2 优化方向选择与优先级排序
 
 Agent 根据运行指标、执行轨迹和历史实验提出优化假设，优先验证证据充分、预期收益高、验证成本低的方案。随着实验结果积累，Agent 可以采用不同的搜索策略选择下一轮优化方向。
 
-GEPA 读取执行轨迹和评测反馈，诊断问题并据此提出提示改动 [37]。OPRO 把历史方案及其分数放进元提示，让模型提出新方案；在提示词优化上，最优提示相对人工提示，GSM8K 最高提升 8%，部分 BBH 任务最高提升约 50% [38]。TextGrad 把批评沿计算图回传，用于改提示、代码等变量 [12]。
+GEPA 读取执行轨迹和评测反馈，诊断问题并据此提出提示改动 [9]。OPRO 把历史方案及其分数放进元提示，让模型提出新方案；在提示词优化上，最优提示相对人工提示，GSM8K 最高提升 8%，部分 BBH 任务最高提升约 50% [38]。TextGrad 把批评沿计算图回传，用于改提示、代码等变量 [36]。
 
 | 搜索策略 | 核心思想 | 在优化中的应用 |
 | --- | --- | --- |
@@ -462,11 +370,11 @@ GEPA 读取执行轨迹和评测反馈，诊断问题并据此提出提示改动
 | 进化搜索 | 通过变异、组合和筛选产生新方案 | 改写已有实现，或组合不同分支的优化补丁后重新评测 |
 | 贝叶斯优化 | 用历史结果预测收益和不确定性，兼顾探索与利用 | 优先测试预期收益高或有助于缩小搜索范围的参数组合 |
 
-贪心爬坡每轮只从当前最优版本继续。GEPA 在 Qwen3 8B 上固定进化流程、只比较候选选择时，只保留最高分候选的策略相对基线提升 6.05%，论文同时指出这种选择容易停在局部最优 [37]。DSPy 在 GSM8K 上编译模块后，不同模型的准确率由 9%–25% 升至 46%–81% [11]。
+贪心爬坡每轮只从当前最优版本继续。GEPA 在 Qwen3 8B 上固定进化流程、只比较候选选择时，只保留最高分候选的策略相对基线提升 6.05%，论文同时指出这种选择容易停在局部最优 [9]。DSPy 在 GSM8K 上编译模块后，不同模型的准确率由 9%–25% 升至 46%–81% [8]。
 
-束搜索保留多个候选，再统一择优。同一组 Qwen3 8B 实验中，束搜索相对基线提升 5.11%，低于只保留最高分候选的策略；论文认为束搜索仍容易陷入局部最优 [37]。PromptAgent 用蒙特卡洛树搜索保留多条中间提示，并按误差反馈继续扩展。在 12 项任务上，相对 APE，GPT-3.5、GPT-4 与 PaLM 2 分别提升 9.1%、7.7% 与 6% [39]。
+束搜索保留多个候选，再统一择优。同一组 Qwen3 8B 实验中，束搜索相对基线提升 5.11%，低于只保留最高分候选的策略；论文认为束搜索仍容易陷入局部最优 [9]。PromptAgent 用蒙特卡洛树搜索保留多条中间提示，并按误差反馈继续扩展。在 12 项任务上，相对 APE，GPT-3.5、GPT-4 与 PaLM 2 分别提升 9.1%、7.7% 与 6% [39]。
 
-进化搜索通过变异、组合和筛选产生下一代。Promptbreeder 同时进化任务提示和变异提示；在 PaLM 2-L 的 GSM8K 零样本设置下，Promptbreeder 为 83.9%，OPRO 为 80.2% [40]。EvoPrompt 让模型执行变异与交叉，并在开发集上保留更优提示；GPT-3.5 的 BBH 任务上，相对“Let’s think step by step”，差分进化版本最高提升 25% [41]。GEPA 保留各题上的帕累托候选，并合并互补改动。Qwen3 8B 的 HotpotQA、IFBench、HoVer 与 PUPA 上，帕累托选择相对基线提升 12.44%，高于贪心选择的 6.05% 与束搜索的 5.11% [37]。
+进化搜索通过变异、组合和筛选产生下一代。Promptbreeder 同时进化任务提示和变异提示；在 PaLM 2-L 的 GSM8K 零样本设置下，Promptbreeder 为 83.9%，OPRO 为 80.2% [40]。EvoPrompt 让模型执行变异与交叉，并在开发集上保留更优提示；GPT-3.5 的 BBH 任务上，相对“Let’s think step by step”，差分进化版本最高提升 25% [41]。GEPA 保留各题上的帕累托候选，并合并互补改动。Qwen3 8B 的 HotpotQA、IFBench、HoVer 与 PUPA 上，帕累托选择相对基线提升 12.44%，高于贪心选择的 6.05% 与束搜索的 5.11% [9]。
 
 贝叶斯优化用已有测量更新对收益和不确定性的估计，再决定下一组参数。InstructZero 用贝叶斯优化搜索软提示，再由开源模型生成交给黑盒模型的指令。在 Vicuna 生成指令、ChatGPT 作答的设置下，32 项指令归纳任务的零样本测试准确率均高于 APE 与均匀采样 [42]。
 
@@ -480,7 +388,7 @@ GEPA 读取执行轨迹和评测反馈，诊断问题并据此提出提示改动
 
 一致性保障。 各实验隔离工作目录和评测资源，统一测试集与测量方法。调度器更新基线时原子校验版本号，防止迟到的结果覆盖新版本。
 
-同步并行可以由第 4 章的多个 Agent 分别提交候选，每个实验仍按第 5 章隔离环境、测试集和测量方法。GEPA 先在小批量任务上评估新候选，只有优于父代时，才把它加入候选池并在验证集上复测 [37]。候选所依赖的基线若已更新，合入前要在新基线上重跑第 5 章的验收。
+同步并行可以由第 4 章的多个 Agent 分别提交候选，每个实验仍按第 5 章隔离环境、测试集和测量方法。GEPA 先在小批量任务上评估新候选，只有优于父代时，才把它加入候选池并在验证集上复测 [9]。候选所依赖的基线若已更新，合入前要在新基线上重跑第 5 章的验收。
 
 ### 6.4 实验验证与下一轮基线选择
 
@@ -508,7 +416,7 @@ GEPA 读取执行轨迹和评测反馈，诊断问题并据此提出提示改动
 
 Hyperband 在给定预算内给多个配置分配评测资源，表现差的配置提前停止，把剩余预算留给仍有希望的配置。在若干神经网络与核方法的超参数搜索上，它相对当时的贝叶斯优化方法有超过一个数量级的加速 [43]。单个实验达到预算后停止，属于这一类资源分配。
 
-GEPA 把优化目标写成：在不超过给定 rollout 预算的前提下，最大化保留集上的表现；预算用尽后，返回验证集上总分最高的候选 [37]。预算耗尽只结束本次搜索。最终版本仍要在未参与候选选择的保留集上，与初始基线一起复测。
+GEPA 把优化目标写成：在不超过给定 rollout 预算的前提下，最大化保留集上的表现；预算用尽后，返回验证集上总分最高的候选 [9]。预算耗尽只结束本次搜索。最终版本仍要在未参与候选选择的保留集上，与初始基线一起复测。
 
 ---
 
@@ -516,67 +424,67 @@ GEPA 把优化目标写成：在不超过给定 rollout 预算的前提下，最
 
 [1] S. Yao, J. Zhao, D. Yu, N. Du, I. Shafran, K. Narasimhan, and Y. Cao, "ReAct: Synergizing Reasoning and Acting in Language Models," in Proc. ICLR, 2023. https://iclr.cc/virtual/2023/oral/12647
 
-[2] J. S. Park, J. C. O'Brien, C. J. Cai, M. R. Morris, P. Liang, and M. S. Bernstein, "Generative Agents: Interactive Simulacra of Human Behavior," in Proc. UIST, 2023. https://dl.acm.org/doi/10.1145/3586183.3606763
+[2] Y. Shen, K. Song, X. Tan, D. Li, W. Lu, and Y. Zhuang, "HuggingGPT: Solving AI Tasks with ChatGPT and its Friends in Hugging Face," in Proc. NeurIPS, 2023. https://proceedings.neurips.cc/paper_files/paper/2023/hash/77c33e6a367922d003ff102ffb92b658-Abstract.html
 
-[3] Y. Shen, K. Song, X. Tan, D. Li, W. Lu, and Y. Zhuang, "HuggingGPT: Solving AI Tasks with ChatGPT and its Friends in Hugging Face," in Proc. NeurIPS, 2023. https://proceedings.neurips.cc/paper_files/paper/2023/hash/77c33e6a367922d003ff102ffb92b658-Abstract.html
+[3] T. Schick, J. Dwivedi-Yu, R. Dessì, R. Raileanu, M. Lomeli, E. Hambro, L. Zettlemoyer, N. Cancedda, and T. Scialom, "Toolformer: Language Models Can Teach Themselves to Use Tools," in Proc. NeurIPS, 2023. https://proceedings.neurips.cc/paper_files/paper/2023/hash/d842425e4bf79ba039352da0f658a906-Abstract-Conference.html
 
-[4] T. Schick, J. Dwivedi-Yu, R. Dessì, R. Raileanu, M. Lomeli, E. Hambro, L. Zettlemoyer, N. Cancedda, and T. Scialom, "Toolformer: Language Models Can Teach Themselves to Use Tools," in Proc. NeurIPS, 2023. https://proceedings.neurips.cc/paper_files/paper/2023/hash/d842425e4bf79ba039352da0f658a906-Abstract-Conference.html
+[4] J. Yang, C. E. Jimenez, A. Wettig, K. Lieret, S. Yao, K. Narasimhan, and O. Press, "SWE-agent: Agent-Computer Interfaces Enable Automated Software Engineering," in Proc. NeurIPS, 2024. https://papers.neurips.cc/paper_files/paper/2024/hash/5a7c947568c1b1328ccc5230172e1e7c-Abstract-Conference.html
 
-[5] J. Yang, C. E. Jimenez, A. Wettig, K. Lieret, S. Yao, K. Narasimhan, and O. Press, "SWE-agent: Agent-Computer Interfaces Enable Automated Software Engineering," in Proc. NeurIPS, 2024. https://papers.neurips.cc/paper_files/paper/2024/hash/5a7c947568c1b1328ccc5230172e1e7c-Abstract-Conference.html
+[5] J. S. Park, J. C. O'Brien, C. J. Cai, M. R. Morris, P. Liang, and M. S. Bernstein, "Generative Agents: Interactive Simulacra of Human Behavior," in Proc. UIST, 2023. https://dl.acm.org/doi/10.1145/3586183.3606763
 
-[6] X. Liu, H. Yu, H. Zhang, Y. Xu, X. Lei, H. Lai, Y. Gu, H. Ding, K. Men, K. Yang, S. Zhang, X. Deng, A. Zeng, Z. Du, C. Zhang, S. Shen, T. Zhang, Y. Su, H. Sun, M. Huang, Y. Dong, and J. Tang, "AgentBench: Evaluating LLMs as Agents," in Proc. ICLR, 2024. https://iclr.cc/virtual/2024/poster/17388
+[6] S. Hong, M. Zhuge, J. Chen, X. Zheng, Y. Cheng, J. Wang, C. Zhang, Z. Wang, S. K. S. Yau, Z. Lin, L. Zhou, C. Ran, L. Xiao, C. Wu, and J. Schmidhuber, "MetaGPT: Meta Programming for A Multi-Agent Collaborative Framework," in Proc. ICLR, 2024. https://iclr.cc/virtual/2024/oral/19756
 
-[7] J. Huang, X. Chen, S. Mishra, H. S. Zheng, A. W. Yu, X. Song, and D. Zhou, "Large Language Models Cannot Self-Correct Reasoning Yet," in Proc. ICLR, 2024. https://iclr.cc/virtual/2024/poster/18956
+[7] N. Shinn, F. Cassano, A. Gopinath, K. Narasimhan, and S. Yao, "Reflexion: Language Agents with Verbal Reinforcement Learning," in Proc. NeurIPS, 2023. https://proceedings.neurips.cc/paper_files/paper/2023/hash/1b44b878bb782e6954cd888628510e90-Abstract-Conference.html
 
-[8] S. Hong, M. Zhuge, J. Chen, X. Zheng, Y. Cheng, J. Wang, C. Zhang, Z. Wang, S. K. S. Yau, Z. Lin, L. Zhou, C. Ran, L. Xiao, C. Wu, and J. Schmidhuber, "MetaGPT: Meta Programming for A Multi-Agent Collaborative Framework," in Proc. ICLR, 2024. https://iclr.cc/virtual/2024/oral/19756
+[8] O. Khattab, A. Singhvi, P. Maheshwari, Z. Zhang, K. Santhanam, S. Vardhamanan, S. Haq, A. Sharma, T. T. Joshi, H. Moazam, H. Miller, M. Zaharia, and C. Potts, "DSPy: Compiling Declarative Language Model Calls into Self-Improving Pipelines," in Proc. ICLR, 2024. https://proceedings.iclr.cc/paper_files/paper/2024/hash/f1cf02ce09757f57c3b93c0db83181e0-Abstract-Conference.html
 
-[9] N. Shinn, F. Cassano, A. Gopinath, K. Narasimhan, and S. Yao, "Reflexion: Language Agents with Verbal Reinforcement Learning," in Proc. NeurIPS, 2023. https://proceedings.neurips.cc/paper_files/paper/2023/hash/1b44b878bb782e6954cd888628510e90-Abstract-Conference.html
+[9] L. A. Agrawal, S. Tan, D. Soylu, N. Ziems, R. Khare, K. Opsahl-Ong, A. Singhvi, H. Shandilya, M. J. Ryan, M. Jiang, C. Potts, K. Sen, A. G. Dimakis, I. Stoica, D. Klein, M. Zaharia, and O. Khattab, "GEPA: Reflective Prompt Evolution Can Outperform Reinforcement Learning," in Proc. ICLR, 2026. https://proceedings.iclr.cc/paper_files/paper/2026/hash/0e9e708b6f48e14fd0ac29e167413f76-Abstract-Conference.html
 
-[10] Z. Gou, Z. Shao, Y. Gong, Y. Shen, Y. Yang, N. Duan, and W. Chen, "CRITIC: Large Language Models Can Self-Correct with Tool-Interactive Critiquing," in Proc. ICLR, 2024. https://iclr.cc/virtual/2024/poster/18586
+[10] X. Wang, Y. Chen, L. Yuan, Y. Zhang, Y. Li, H. Peng, and H. Ji, "Executable Code Actions Elicit Better LLM Agents," in Proc. ICML, 2024. https://proceedings.mlr.press/v235/wang24h.html
 
-[11] O. Khattab, A. Singhvi, P. Maheshwari, Z. Zhang, K. Santhanam, S. Vardhamanan, S. Haq, A. Sharma, T. T. Joshi, H. Moazam, H. Miller, M. Zaharia, and C. Potts, "DSPy: Compiling Declarative Language Model Calls into Self-Improving Pipelines," in Proc. ICLR, 2024. https://proceedings.iclr.cc/paper_files/paper/2024/hash/f1cf02ce09757f57c3b93c0db83181e0-Abstract-Conference.html
+[11] X. Liu, H. Yu, H. Zhang, Y. Xu, X. Lei, H. Lai, Y. Gu, H. Ding, K. Men, K. Yang, S. Zhang, X. Deng, A. Zeng, Z. Du, C. Zhang, S. Shen, T. Zhang, Y. Su, H. Sun, M. Huang, Y. Dong, and J. Tang, "AgentBench: Evaluating LLMs as Agents," in Proc. ICLR, 2024. https://iclr.cc/virtual/2024/poster/17388
 
-[12] M. Yuksekgonul, F. Bianchi, J. Boen, S. Liu, P. Lu, Z. Huang, C. Guestrin, and J. Zou, "Optimizing generative AI by backpropagating language model feedback," Nature, vol. 639, pp. 609–616, 2025. https://www.nature.com/articles/s41586-025-08661-4
+[12] Y. Qin, S. Liang, Y. Ye, K. Zhu, L. Yan, Y. Lu, Y. Lin, X. Cong, X. Tang, B. Qian, S. Zhao, L. Hong, R. Tian, R. Xie, J. Zhou, M. Gerstein, D. Li, Z. Liu, and M. Sun, "ToolLLM: Facilitating Large Language Models to Master 16000+ Real-world APIs," in Proc. ICLR, 2024. https://iclr.cc/virtual/2024/poster/18267
 
-[13] X. Wang, Y. Chen, L. Yuan, Y. Zhang, Y. Li, H. Peng, and H. Ji, "Executable Code Actions Elicit Better LLM Agents," in Proc. ICML, 2024. https://proceedings.mlr.press/v235/wang24h.html
+[13] Z. Pan, Q. Wu, H. Jiang, X. Luo, H. Cheng, D. Li, Y. Yang, C.-Y. Lin, H. V. Zhao, L. Qiu, and J. Gao, "SeCom: On Memory Construction and Retrieval for Personalized Conversational Agents," in Proc. ICLR, 2025. https://proceedings.iclr.cc/paper_files/paper/2025/hash/e56f394bbd4f0ec81393d767caa5a31b-Abstract-Conference.html
 
-[14] Y. Qin, S. Liang, Y. Ye, K. Zhu, L. Yan, Y. Lu, Y. Lin, X. Cong, X. Tang, B. Qian, S. Zhao, L. Hong, R. Tian, R. Xie, J. Zhou, M. Gerstein, D. Li, Z. Liu, and M. Sun, "ToolLLM: Facilitating Large Language Models to Master 16000+ Real-world APIs," in Proc. ICLR, 2024. https://iclr.cc/virtual/2024/poster/18267
+[14] W. Zhong, L. Guo, Q. Gao, H. Ye, and Y. Wang, "MemoryBank: Enhancing Large Language Models with Long-Term Memory," in Proc. AAAI, 2024. https://ojs.aaai.org/index.php/AAAI/article/view/29946
 
-[15] Z. Pan, Q. Wu, H. Jiang, X. Luo, H. Cheng, D. Li, Y. Yang, C.-Y. Lin, H. V. Zhao, L. Qiu, and J. Gao, "SeCom: On Memory Construction and Retrieval for Personalized Conversational Agents," in Proc. ICLR, 2025. https://proceedings.iclr.cc/paper_files/paper/2025/hash/e56f394bbd4f0ec81393d767caa5a31b-Abstract-Conference.html
+[15] H. Jiang, Q. Wu, X. Luo, D. Li, C.-Y. Lin, Y. Yang, and L. Qiu, "LongLLMLingua: Accelerating and Enhancing LLMs in Long Context Scenarios via Prompt Compression," in Proc. ACL, pp. 1658–1677, 2024. https://aclanthology.org/2024.acl-long.91/
 
-[16] W. Zhong, L. Guo, Q. Gao, H. Ye, and Y. Wang, "MemoryBank: Enhancing Large Language Models with Long-Term Memory," in Proc. AAAI, 2024. https://ojs.aaai.org/index.php/AAAI/article/view/29946
+[16] Z. Pan, A. Patel, Y. Shen, Z. Hu, Y. Guan, W.-L. Li, L. Qin, Y. Wang, and Y. Ding, "KVFlow: Efficient Prefix Caching for Accelerating LLM-Based Multi-Agent Workflows," in Proc. NeurIPS, 2025. https://proceedings.neurips.cc/paper_files/paper/2025/hash/b7971d31a7d5eb0f1eed2f8f6f368195-Abstract-Conference.html
 
-[17] H. Jiang, Q. Wu, X. Luo, D. Li, C.-Y. Lin, Y. Yang, and L. Qiu, "LongLLMLingua: Accelerating and Enhancing LLMs in Long Context Scenarios via Prompt Compression," in Proc. ACL, pp. 1658–1677, 2024. https://aclanthology.org/2024.acl-long.91/
+[17] T. Xie, D. Zhang, J. Chen, X. Li, S. Zhao, R. Cao, T. J. Hua, Z. Cheng, D. Shin, F. Lei, Y. Liu, Y. Xu, S. Zhou, S. Savarese, C. Xiong, V. Zhong, and T. Yu, "OSWorld: Benchmarking Multimodal Agents for Open-Ended Tasks in Real Computer Environments," in Proc. NeurIPS Datasets and Benchmarks, 2024. https://papers.nips.cc/paper_files/paper/2024/hash/5d413e48f84dc61244b6be550f1cd8f5-Abstract-Datasets_and_Benchmarks_Track.html
 
-[18] Z. Pan, A. Patel, Y. Shen, Z. Hu, Y. Guan, W.-L. Li, L. Qin, Y. Wang, and Y. Ding, "KVFlow: Efficient Prefix Caching for Accelerating LLM-Based Multi-Agent Workflows," in Proc. NeurIPS, 2025. https://proceedings.neurips.cc/paper_files/paper/2025/hash/b7971d31a7d5eb0f1eed2f8f6f368195-Abstract-Conference.html
+[18] E. Debenedetti, J. Zhang, M. Balunovic, L. Beurer-Kellner, M. Fischer, and F. Tramèr, "AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents," in Proc. NeurIPS Datasets and Benchmarks, 2024. https://proceedings.neurips.cc/paper_files/paper/2024/hash/97091a5177d8dc64b1da8bf3e1f6fb54-Abstract-Datasets_and_Benchmarks_Track.html
 
-[19] T. Xie, D. Zhang, J. Chen, X. Li, S. Zhao, R. Cao, T. J. Hua, Z. Cheng, D. Shin, F. Lei, Y. Liu, Y. Xu, S. Zhou, S. Savarese, C. Xiong, V. Zhong, and T. Yu, "OSWorld: Benchmarking Multimodal Agents for Open-Ended Tasks in Real Computer Environments," in Proc. NeurIPS Datasets and Benchmarks, 2024. https://papers.nips.cc/paper_files/paper/2024/hash/5d413e48f84dc61244b6be550f1cd8f5-Abstract-Datasets_and_Benchmarks_Track.html
+[19] Y. Zhang, R. Sun, Y. Chen, T. Pfister, R. Zhang, and S. Ö. Arık, "Chain of Agents: Large Language Models Collaborating on Long-Context Tasks," in Proc. NeurIPS, 2024. https://proceedings.neurips.cc/paper_files/paper/2024/hash/ee71a4b14ec26710b39ee6be113d7750-Abstract-Conference.html
 
-[20] E. Debenedetti, J. Zhang, M. Balunovic, L. Beurer-Kellner, M. Fischer, and F. Tramèr, "AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents," in Proc. NeurIPS Datasets and Benchmarks, 2024. https://proceedings.neurips.cc/paper_files/paper/2024/hash/97091a5177d8dc64b1da8bf3e1f6fb54-Abstract-Datasets_and_Benchmarks_Track.html
+[20] B. Jiménez Gutiérrez, Y. Shu, Y. Gu, M. Yasunaga, and Y. Su, "HippoRAG: Neurobiologically Inspired Long-Term Memory for Large Language Models," in Proc. NeurIPS, 2024. https://neurips.cc/virtual/2024/poster/94043
 
-[21] Y. Zhang, R. Sun, Y. Chen, T. Pfister, R. Zhang, and S. Ö. Arık, "Chain of Agents: Large Language Models Collaborating on Long-Context Tasks," in Proc. NeurIPS, 2024. https://proceedings.neurips.cc/paper_files/paper/2024/hash/ee71a4b14ec26710b39ee6be113d7750-Abstract-Conference.html
+[21] W. Xu, Z. Liang, K. Mei, H. Gao, J. Tan, and Y. Zhang, "A-Mem: Agentic Memory for LLM Agents," in Proc. NeurIPS, 2025. https://proceedings.neurips.cc/paper_files/paper/2025/hash/19909c36f51abc4856b4560aff3d36d6-Abstract-Conference.html
 
-[22] B. Jiménez Gutiérrez, Y. Shu, Y. Gu, M. Yasunaga, and Y. Su, "HippoRAG: Neurobiologically Inspired Long-Term Memory for Large Language Models," in Proc. NeurIPS, 2024. https://neurips.cc/virtual/2024/poster/94043
+[22] A. Maharana, D.-H. Lee, S. Tulyakov, M. Bansal, F. Barbieri, and Y. Fang, "Evaluating Very Long-Term Conversational Memory of LLM Agents," in Proc. ACL, 2024. https://aclanthology.org/2024.acl-long.747/
 
-[23] W. Xu, Z. Liang, K. Mei, H. Gao, J. Tan, and Y. Zhang, "A-Mem: Agentic Memory for LLM Agents," in Proc. NeurIPS, 2025. https://proceedings.neurips.cc/paper_files/paper/2025/hash/19909c36f51abc4856b4560aff3d36d6-Abstract-Conference.html
+[23] D. Wu, H. Wang, W. Yu, Y. Zhang, K.-W. Chang, and D. Yu, "LongMemEval: Benchmarking Chat Assistants on Long-Term Interactive Memory," in Proc. ICLR, 2025. https://proceedings.iclr.cc/paper_files/paper/2025/hash/d813d324dbf0598bbdc9c8e79740ed01-Abstract-Conference.html
 
-[24] A. Maharana, D.-H. Lee, S. Tulyakov, M. Bansal, F. Barbieri, and Y. Fang, "Evaluating Very Long-Term Conversational Memory of LLM Agents," in Proc. ACL, 2024. https://aclanthology.org/2024.acl-long.747/
+[24] Y. Dang, C. Qian, X. Luo, J. Fan, Z. Xie, R. Shi, W. Chen, C. Yang, X. Che, Y. Tian, X. Xiong, L. Han, Z. Liu, and M. Sun, "Multi-Agent Collaboration via Evolving Orchestration," in Proc. NeurIPS, 2025. https://proceedings.neurips.cc/paper_files/paper/2025/hash/f1320d2e2842169c6fc89dcbd80e94d0-Abstract-Conference.html
 
-[25] D. Wu, H. Wang, W. Yu, Y. Zhang, K.-W. Chang, and D. Yu, "LongMemEval: Benchmarking Chat Assistants on Long-Term Interactive Memory," in Proc. ICLR, 2025. https://proceedings.iclr.cc/paper_files/paper/2025/hash/d813d324dbf0598bbdc9c8e79740ed01-Abstract-Conference.html
+[25] W. Chen, Y. Su, J. Zuo, C. Yang, C. Yuan, C.-M. Chan, H. Yu, Y. Lu, Y.-H. Hung, C. Qian, Y. Qin, X. Cong, R. Xie, Z. Liu, M. Sun, and J. Zhou, "AgentVerse: Facilitating Multi-Agent Collaboration and Exploring Emergent Behaviors," in Proc. ICLR, 2024. https://proceedings.iclr.cc/paper_files/paper/2024/hash/578e65cdee35d00c708d4c64bce32971-Abstract-Conference.html
 
-[26] Y. Dang, C. Qian, X. Luo, J. Fan, Z. Xie, R. Shi, W. Chen, C. Yang, X. Che, Y. Tian, X. Xiong, L. Han, Z. Liu, and M. Sun, "Multi-Agent Collaboration via Evolving Orchestration," in Proc. NeurIPS, 2025. https://proceedings.neurips.cc/paper_files/paper/2025/hash/f1320d2e2842169c6fc89dcbd80e94d0-Abstract-Conference.html
+[26] G. Li, H. A. A. K. Hammoud, H. Itani, D. Khizbullin, and B. Ghanem, "CAMEL: Communicative Agents for \"Mind\" Exploration of Large Language Model Society," in Proc. NeurIPS, 2023. https://neurips.cc/virtual/2023/poster/72905
 
-[27] W. Chen, Y. Su, J. Zuo, C. Yang, C. Yuan, C.-M. Chan, H. Yu, Y. Lu, Y.-H. Hung, C. Qian, Y. Qin, X. Cong, R. Xie, Z. Liu, M. Sun, and J. Zhou, "AgentVerse: Facilitating Multi-Agent Collaboration and Exploring Emergent Behaviors," in Proc. ICLR, 2024. https://proceedings.iclr.cc/paper_files/paper/2024/hash/578e65cdee35d00c708d4c64bce32971-Abstract-Conference.html
+[27] Y. Du, S. Li, A. Torralba, J. B. Tenenbaum, and I. Mordatch, "Improving Factuality and Reasoning in Language Models through Multiagent Debate," in Proc. ICML, 2024. https://proceedings.mlr.press/v235/du24e.html
 
-[28] G. Li, H. A. A. K. Hammoud, H. Itani, D. Khizbullin, and B. Ghanem, "CAMEL: Communicative Agents for \"Mind\" Exploration of Large Language Model Society," in Proc. NeurIPS, 2023. https://neurips.cc/virtual/2023/poster/72905
+[28] C. Qian, W. Liu, H. Liu, N. Chen, Y. Dang, J. Li, C. Yang, W. Chen, Y. Su, X. Cong, J. Xu, D. Li, Z. Liu, and M. Sun, "ChatDev: Communicative Agents for Software Development," in Proc. ACL, 2024. https://aclanthology.org/2024.acl-long.810/
 
-[29] Y. Du, S. Li, A. Torralba, J. B. Tenenbaum, and I. Mordatch, "Improving Factuality and Reasoning in Language Models through Multiagent Debate," in Proc. ICML, 2024. https://proceedings.mlr.press/v235/du24e.html
+[29] M. Cemri, M. Z. Pan, S. Yang, L. A. Agrawal, B. Chopra, R. Tiwari, K. Keutzer, A. Parameswaran, D. Klein, K. Ramchandran, M. Zaharia, J. E. Gonzalez, and I. Stoica, "Why Do Multi-Agent LLM Systems Fail?," in Proc. NeurIPS Datasets and Benchmarks, 2025. https://proceedings.neurips.cc/paper_files/paper/2025/hash/b1041e52d3be19f0a9bc491657488e4a-Abstract-Datasets_and_Benchmarks_Track.html
 
-[30] C. Qian, W. Liu, H. Liu, N. Chen, Y. Dang, J. Li, C. Yang, W. Chen, Y. Su, X. Cong, J. Xu, D. Li, Z. Liu, and M. Sun, "ChatDev: Communicative Agents for Software Development," in Proc. ACL, 2024. https://aclanthology.org/2024.acl-long.810/
+[30] J. Huang, X. Chen, S. Mishra, H. S. Zheng, A. W. Yu, X. Song, and D. Zhou, "Large Language Models Cannot Self-Correct Reasoning Yet," in Proc. ICLR, 2024. https://iclr.cc/virtual/2024/poster/18956
 
-[31] M. Cemri, M. Z. Pan, S. Yang, L. A. Agrawal, B. Chopra, R. Tiwari, K. Keutzer, A. Parameswaran, D. Klein, K. Ramchandran, M. Zaharia, J. E. Gonzalez, and I. Stoica, "Why Do Multi-Agent LLM Systems Fail?," in Proc. NeurIPS Datasets and Benchmarks, 2025. https://proceedings.neurips.cc/paper_files/paper/2025/hash/b1041e52d3be19f0a9bc491657488e4a-Abstract-Datasets_and_Benchmarks_Track.html
+[31] A. Madaan, N. Tandon, P. Gupta, S. Hallinan, L. Gao, S. Wiegreffe, U. Alon, N. Dziri, S. Prabhumoye, Y. Yang, S. Gupta, B. P. Majumder, K. Hermann, S. Welleck, A. Yazdanbakhsh, and P. Clark, "Self-Refine: Iterative Refinement with Self-Feedback," in Proc. NeurIPS, 2023. https://proceedings.neurips.cc/paper_files/paper/2023/hash/91edff07232fb1b55a505a9e9f6c0ff3-Abstract-Conference.html
 
-[32] A. Madaan, N. Tandon, P. Gupta, S. Hallinan, L. Gao, S. Wiegreffe, U. Alon, N. Dziri, S. Prabhumoye, Y. Yang, S. Gupta, B. P. Majumder, K. Hermann, S. Welleck, A. Yazdanbakhsh, and P. Clark, "Self-Refine: Iterative Refinement with Self-Feedback," in Proc. NeurIPS, 2023. https://proceedings.neurips.cc/paper_files/paper/2023/hash/91edff07232fb1b55a505a9e9f6c0ff3-Abstract-Conference.html
+[32] Z. Gou, Z. Shao, Y. Gong, Y. Shen, Y. Yang, N. Duan, and W. Chen, "CRITIC: Large Language Models Can Self-Correct with Tool-Interactive Critiquing," in Proc. ICLR, 2024. https://iclr.cc/virtual/2024/poster/18586
 
 [33] H. Lightman, V. Kosaraju, Y. Burda, H. Edwards, B. Baker, T. Lee, J. Leike, J. Schulman, I. Sutskever, and K. Cobbe, "Let's Verify Step by Step," in Proc. ICLR, 2024. https://iclr.cc/virtual/2024/poster/17549
 
@@ -584,9 +492,9 @@ GEPA 把优化目标写成：在不超过给定 rollout 预算的前提下，最
 
 [35] L. Zheng, W.-L. Chiang, Y. Sheng, S. Zhuang, Z. Wu, Y. Zhuang, Z. Lin, Z. Li, D. Li, E. P. Xing, H. Zhang, J. E. Gonzalez, and I. Stoica, "Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena," in Proc. NeurIPS Datasets and Benchmarks, 2023. https://proceedings.neurips.cc/paper_files/paper/2023/hash/91f18a1287b398d378ef22505bf41832-Abstract-Datasets_and_Benchmarks.html
 
-[36] S. Zhou, F. F. Xu, H. Zhu, X. Zhou, R. Lo, A. Sridhar, X. Cheng, T. Ou, Y. Bisk, D. Fried, U. Alon, and G. Neubig, "WebArena: A Realistic Web Environment for Building Autonomous Agents," in Proc. ICLR, 2024. https://iclr.cc/virtual/2024/poster/17826
+[36] M. Yuksekgonul, F. Bianchi, J. Boen, S. Liu, P. Lu, Z. Huang, C. Guestrin, and J. Zou, "Optimizing generative AI by backpropagating language model feedback," Nature, vol. 639, pp. 609–616, 2025. https://www.nature.com/articles/s41586-025-08661-4
 
-[37] L. A. Agrawal, S. Tan, D. Soylu, N. Ziems, R. Khare, K. Opsahl-Ong, A. Singhvi, H. Shandilya, M. J. Ryan, M. Jiang, C. Potts, K. Sen, A. G. Dimakis, I. Stoica, D. Klein, M. Zaharia, and O. Khattab, "GEPA: Reflective Prompt Evolution Can Outperform Reinforcement Learning," in Proc. ICLR, 2026. https://proceedings.iclr.cc/paper_files/paper/2026/hash/0e9e708b6f48e14fd0ac29e167413f76-Abstract-Conference.html
+[37] S. Zhou, F. F. Xu, H. Zhu, X. Zhou, R. Lo, A. Sridhar, X. Cheng, T. Ou, Y. Bisk, D. Fried, U. Alon, and G. Neubig, "WebArena: A Realistic Web Environment for Building Autonomous Agents," in Proc. ICLR, 2024. https://iclr.cc/virtual/2024/poster/17826
 
 [38] C. Yang, X. Wang, Y. Lu, H. Liu, Q. V. Le, D. Zhou, and X. Chen, "Large Language Models as Optimizers," in Proc. ICLR, 2024. https://iclr.cc/virtual/2024/poster/19209
 
