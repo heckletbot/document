@@ -2,7 +2,7 @@
 
 代码版本：[vLLM `e80b6c6`](https://github.com/vllm-project/vllm/commit/e80b6c642f21fd5b24439825592f5b9ced36add8)。
 
-V1 的入口是 [`v1/sample/sampler.py`](https://github.com/vllm-project/vllm/blob/e80b6c642f21fd5b24439825592f5b9ced36add8/vllm/v1/sample/sampler.py)，V2 的入口是 [`v1/worker/gpu/sample/sampler.py`](https://github.com/vllm-project/vllm/blob/e80b6c642f21fd5b24439825592f5b9ced36add8/vllm/v1/worker/gpu/sample/sampler.py)。两边处理 logits 的步骤和顺序大体一样，都是：白名单、bias、min_tokens、penalties、bad words、temperature、min_p、top-k/top-p，最后采样。不一样的是参数怎么存、每一步怎么做。
+V1 的入口是 [`v1/sample/sampler.py`](https://github.com/vllm-project/vllm/blob/e80b6c642f21fd5b24439825592f5b9ced36add8/vllm/v1/sample/sampler.py)，V2 的入口是 [`v1/worker/gpu/sample/sampler.py`](https://github.com/vllm-project/vllm/blob/e80b6c642f21fd5b24439825592f5b9ced36add8/vllm/v1/worker/gpu/sample/sampler.py)。两边处理 logits 的步骤和顺序大体一样，都是：白名单、bias、min_tokens、penalties、bad words、temperature、min_p、top-k/top-p，最后采样。不一样的是参数怎么存、每一步怎么做。因为入参提前放入 slot，具体实现从 CPU + PyTorch 算子换成 Triton 算子。
 
 这一篇先说前提（参数放在 slot 里），然后讲 7 处不同，接着说为什么换成 Triton，最后列出 V2 用到的 Triton 算子。
 
@@ -301,7 +301,14 @@ V1 的这些状态要等 CPU 拿到采样结果后，在 `InputBatch` 里用 Pyt
 
 ## 为什么换成 Triton
 
-V1 的采样除了 top-k/top-p，基本都是 PyTorch 算子加 Python 循环。V2 几乎每一步都换成了 Triton kernel，原因有六个。
+主要是为了减少 CPU 调度开销，让 GPU 更直接地完成参数读取、logits 处理和采样。
+
+1. 减少 Python 循环和小算子调用。
+2. 配合固定 slot 的请求状态管理。
+3. 减少中间结果和显存读写。
+4. 减少对 CPU 获取生成结果的依赖。
+
+V1 的采样除了 top-k/top-p，基本都是 PyTorch 算子加 Python 循环。V2 几乎每一步都换成了 Triton kernel，展开如下。
 
 **1. 按 slot 查参数，正好是 kernel 擅长的"间接读"。** 用 PyTorch 得先 `temperature[expanded_idx_mapping]` 把参数 gather 出来，每个参数多一个 kernel、多一块临时显存。logit_bias、stop token 这种"每个请求一串、长度不一"的数据更麻烦，要先在 CPU 上拼成扁平索引，这正是 V1 每次 batch 变化都要重建的东西。Triton kernel 里一行 `slot = tl.load(expanded_idx_mapping_ptr + token_idx)` 就解决了。
 

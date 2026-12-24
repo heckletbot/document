@@ -2,9 +2,21 @@
 
 代码版本：[vLLM `e80b6c6`](https://github.com/vllm-project/vllm/commit/e80b6c642f21fd5b24439825592f5b9ced36add8)。代码块里的中文注释是加上的，上游源码里没有。
 
-异步调度要的是：这一批 GPU 还在算，CPU 已经把下一批排进去。`step_with_batch_queue` 里队列没满就 `schedule`，再 `execute_model(non_block=True)`，然后 `return None`。这一步不取模型输出。队列满了才 `future.result()`，那时才等到上一批的结果。
+异步调度的核心是：上一批还在 GPU 上执行时，CPU 就开始准备和提交下一批，不必每提交一批都等待结果。
 
-下一批因此会在上一批还没算完时进入 worker。要接住它，下一批写的内存不能是上一批 GPU 正在读的那块，worker 主线程也不能停下来等 D2H。
+`step_with_batch_queue` 通过队列管理这些“已提交、尚未取回结果”的批次：
+
+- 队列还有空位：调度并提交新批次，暂时不等结果。
+- 队列已满，或者没有新批次可提交：调用 `future.result()`，取回最早提交的批次结果；如果还没完成，就在这里等待。
+
+为了让这个流程持续推进，Worker 还需要解决两个问题：
+
+- 输入缓冲区不能被提前覆盖。上一批 GPU 仍在读取的数据，要等它用完后才能改写；下一批可以使用另一块缓冲区。
+- 结果回传不能阻塞执行线程。将结果从 GPU 拷回 CPU（D2H）的等待交给输出线程，让 Worker 主线程继续处理下一批。
+
+这里重叠的主要是 CPU 的准备工作、GPU 的计算和结果回传。
+
+`step_with_batch_queue` 里队列没满就 `schedule`，再 `execute_model(non_block=True)`，然后 `return None`。这一步不取模型输出。队列满了才 `future.result()`，那时才等到上一批的结果。
 
 ```mermaid
 flowchart TD
@@ -120,8 +132,10 @@ def synchronize_input_prep(self):
         yield
         return
     # 上一批的 H2D 是异步的，CPU 和 GPU 共用这块 pinned tensor。
+    # V1：先确认上一批不再读取复用的 CPU 缓冲区。
     self.prepare_inputs_event.synchronize()
     # 下一批已经进了 worker。改 persistent batch 之前，主线程在这里等上一批的拷贝结束。
+    # 如果事件已经完成，synchronize() 就直接返回。
     try:
         yield
         # yield 后面才跑 _update_states，改的就是上一批还在读的那块内存。
@@ -144,6 +158,19 @@ def _to_list(self, sampled_token_ids):
 ```
 
 ## V2 的 pool
+
+V2 将 CPU 可修改的原始状态与 GPU 正在读取的快照分开：
+
+```python
+# V2：CPU 更新自己的原始状态。
+self.prompt_len.np[req_idx] = prompt_len
+
+# 提交时复制到缓冲池的下一块，供 GPU 读取。
+self.prompt_len.copy_to_uva()
+
+# 下一批继续修改 CPU 原始状态，不覆盖上一批快照。
+# 旧缓冲区重新使用前，仍须保证之前的 GPU 读取已经结束。
+```
 
 CPU 这边以前只有一块 pinned 内存。V2 的 `UvaBufferPool` 按在飞的批次数分槽。CPU 仍有一份不 pin 的 `cpu`，每一步都改它。`copy_to_uva` 再把这份内容拷进 pool 的下一块。GPU 通过 UVA 读的是 pool 里的那一块，不是 `cpu`。下一批写下一块，上一批还在读的那块不会被盖掉，所以这里没有 `synchronize_input_prep`。
 
@@ -247,6 +274,33 @@ def async_output_busy_loop(self):
 ```
 
 下一批拼 `input_ids` 也不用等这次 D2H。上一步 sample 出的 token 在 GPU 的 `last_sampled_tokens` 里，kernel 按 slot 读。见 [persistent batch](02-persistent-batch.md)。
+
+V1 拼 `input_ids` 时，异步路径也可以在 GPU 上把 `prev_sampled_token_ids` 写进 `input_ids.gpu`，同样不必先把 token 拷回 CPU。见 [persistent batch](02-persistent-batch.md)。
+
+V1 的部分采样逻辑会重新等待输出。下一轮采样如果需要 CPU 上的历史 token，例如使用部分 penalties、bad words 或自定义处理器，就会调用 `update_async_output_token_ids()`：
+
+```python
+# V1：需要真实历史 token 时，等待上一轮回传完成。
+self.async_copy_ready_event.synchronize()
+sampled_token_ids = self.sampled_token_ids_cpu.tolist()
+# 再用真实 token 替换 CPU 历史中的占位值。
+```
+
+输出线程异步等待之后，Worker 的后续采样仍可能要等这份数据。调用点在 [`_sample`](https://github.com/vllm-project/vllm/blob/e80b6c642f21fd5b24439825592f5b9ced36add8/vllm/v1/worker/gpu_model_runner.py#L3433-L3441)，实现在 [`update_async_output_token_ids`](https://github.com/vllm-project/vllm/blob/e80b6c642f21fd5b24439825592f5b9ced36add8/vllm/v1/worker/gpu_input_batch.py#L1038-L1062)。
+
+V2 将内置 penalties、bad words 等逻辑放到 GPU kernel 中，读取 GPU 上的统计状态或 GPU 可访问的 token 数据，减少为了这些处理而等待 CPU 历史更新的情况。见 [sampler](04-sampler.md)。
+
+## 对照
+
+V2 将请求的持久状态与本批输入分开。请求状态留在固定 slot，本批通过 `idx_mapping` 取出需要的数据；block table 等大状态只提交增量更新。
+
+| 对比项 | V1 | V2 |
+|--------|----|----|
+| 输入缓冲区复用 | 修改复用的 CPU 缓冲区前，通过事件同步确保安全 | 将 CPU 原始状态与提交给 GPU 的快照分开，相关缓冲区轮换使用 |
+| 请求状态与本批输入 | 两者布局耦合，需要在 CPU 上压紧、重排行 | 请求占固定 slot，本批输入按映射在 GPU 上整理 |
+| 部分采样处理 | 依赖 CPU 上的真实历史 token，可能重新等待 D2H | 内置 penalties、bad words 等通过 GPU kernel 处理，减少这类 CPU 依赖 |
+| Block table 更新 | 将当前批次对应的表行传到 GPU | 持久表留在 GPU，只传输更新内容 |
+| 开启异步调度后的队列容量 | PP=1 时为 2；PP>1 时为 PP | 为 PP+1 |
 
 ## Staged write tensor
 
