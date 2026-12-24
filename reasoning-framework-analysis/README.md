@@ -10,6 +10,7 @@
 - [vLLM KV Connector V1](../kv-connector-v1/README.md)
 - [Mooncake KV Connector 源码学习笔记](../mooncake-kv-connector/README.md)
 - [vLLM-Ascend 0.30 上测 Mooncake](../vllm-ascend-0.30-mooncake-test/README.md)
+- [切分策略学习笔记](../parallelism-learning/README.md)
 
 ---
 
@@ -51,6 +52,7 @@ flowchart LR
 | 口头讲稿 | [process/06-speak.md](process/06-speak.md) | 五分钟把分析顺序讲完 |
 | 融合算子（Kernel 杠杆） | [fusion/README.md](fusion/README.md) | 何时融、模式、vllm-ascend、msprof |
 | 日志分析（框架杠杆） | [log-analyze/README.md](log-analyze/README.md) | 关键字与代码落点；bench/compare 出数与 OR 收益判定 |
+| 现场笔记 | [notes/README.md](notes/README.md) | 集合通信、并行策略、打点与 P/D 配比、DeepInfer 均衡和 KV |
 
 ---
 

@@ -4,7 +4,7 @@
 
 用法：简表里勾「像 / 不像 / 未测」。像 → 翻到同号细则看准入和验收。不像或未测 → 先补观察，不要改。
 
-相关笔记：[观察](process/02-observe.md) · [路径](process/03-request-path.md) · [Bound](process/04-diagnose.md) · [融合](fusion/README.md) · [日志](log-analyze/README.md)
+相关笔记：[观察](process/02-observe.md) · [路径](process/03-request-path.md) · [Bound](process/04-diagnose.md) · [融合](fusion/README.md) · [日志](log-analyze/README.md) · [现场笔记](notes/README.md)
 
 ---
 
