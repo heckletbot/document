@@ -61,19 +61,7 @@ Harness 负责驱动 Agent Loop。它维护当前会话的状态，协调模型 
 - Tools 执行具体操作。除了 Bash、Read 等本地工具，Harness 还可以把查询 GitHub PR、获取远端测试结果等外部 API 封装为工具。
 - Memory 保存可跨会话复用的信息。Harness 可以在构建上下文时加载项目约定，也可以让模型通过工具按需检索和写入记忆。
 
-```mermaid
-flowchart TD
-    A["用户提交任务"] --> B["创建或恢复 Session"]
-    B --> C["Harness 构建 Context"]
-    M["Memory"] -->|按需检索| C
-    C --> D["调用 Model API"]
-    D --> E{"模型返回什么？"}
-    E -->|工具调用请求| F["检查权限并执行工具"]
-    F --> G["将工具调用和结果写入 Session"]
-    G --> C
-    G -.->|按需保存可复用信息| M
-    E -->|最终答复| H["记录答复并结束本次任务"]
-```
+![图 2-1 工具调用与反馈。Harness 将工具调用结果写入会话，按需检索长期记忆，重新构建下一轮上下文。](figures/fig-2-1.png)
 
 以运行测试为例，模型返回一条调用 Bash 的请求，参数为 go test ./...。Harness 在项目目录中执行命令，将退出码和报错信息写入 Session，并在下一次调用模型 API 时带上相关结果。模型据此决定修改代码、检查环境，还是结束任务。
 
@@ -232,15 +220,7 @@ AgentVerse 把协作分成专家招募、协作决策、行动执行和评估四
 
 当一个子任务本身还需要进一步拆分时，子 Agent 可以继续调用下一级 Agent。每一层负责拆解自己的任务、收集下级结果，再向上一级汇报。
 
-```mermaid
-flowchart TD
-    A["主 Agent"] --> B["子 Agent A"]
-    A --> C["子 Agent B"]
-    B --> D["子 Agent A1"]
-    B --> E["子 Agent A2"]
-    C --> F["子 Agent B1"]
-    C --> G["子 Agent B2"]
-```
+![图 4-1 分层委派与汇总。主 Agent 分派任务给 A 和 B，两者各自再委派两个子任务，结果逐层返回。](figures/fig-4-1.png)
 
 工程实现 OpenCode 可以通过 subagent_depth 限制委派深度。例如，设为 2 时，允许主 Agent 下方有两层子 Agent。具体角色还需具备创建子 Agent 的权限。实际部署时也可以限制并行任务数和总 Token 预算，控制多层调用的开销。
 
