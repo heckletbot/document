@@ -31,10 +31,10 @@ draft: true
 | [推理框架负载均衡路由器](reasoning-lb-router/README.md) | 混合模式和 PD 分离下的选路 |
 | [llm-d：EPP 预测调度](llm-d-epp/README.md) | EPP 预测调度 Scorer 与 Coordinator |
 | [切分策略学习笔记](parallelism-learning/README.md) | 集合通信，以及 DP、PP、TP、EP、SP、CP |
-| [vLLM 框架学习](vllm-framework-learning/README.md) | Model Runner 与 KV cache |
+| [vLLM 框架学习](vllm-framework-learning/README.md) | Model Runner 与 KV cache，各一篇 |
 | [vLLM Model Runner：V1 和 V2](vllm-mrv2-learning-plan/README.md) | Model Runner 对照正文，以及提问稿 |
 
-`vllm-framework-learning/model-runner/docs/` 与 `vllm-mrv2-learning-plan/docs/` 目前是同一份 Model Runner 正文。提问稿只放在 `vllm-mrv2-learning-plan/prompts/`。
+`vllm-framework-learning/model-runner/README.md` 与 `vllm-mrv2-learning-plan/README.md` 是同一份 Model Runner 正文。提问稿只放在 `vllm-mrv2-learning-plan/prompts/`。
 
 ## KV cache 与 Mooncake
 
