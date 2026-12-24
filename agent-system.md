@@ -42,14 +42,14 @@ Agent Loop 构成最小执行循环。围绕这一循环，系统可以按需引
 
 Agent 持续进行模型推理、工具执行、环境反馈与状态更新的过程称为 Agent Loop。
 
-以 Coding Agent 为例，一个最小的 Agent Loop 可以提供四种基本操作。
+以开源项目 [Pi Coding Agent](https://github.com/earendil-works/pi/tree/main/packages/coding-agent) 为例，Pi [默认启用四种工具](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/cli.md#tools)，供模型在 Agent Loop 中按需调用。
 
-- Bash 执行 Shell 命令，完成编译、测试和环境检查。
-- Read 读取文件，获取源码、配置或日志。
-- Write 创建文件或写入完整内容。
-- Edit 局部修改已有文件。
+- **`bash`** 执行 Shell 命令，用于编译、运行测试和检查环境。
+- **`read`** 读取文件，查看源码、配置或日志。
+- **`write`** 创建新文件或覆盖已有文件的全部内容。
+- **`edit`** 精确匹配并替换指定文本，局部修改已有文件。
 
-模型根据任务目标和每次操作的结果决定下一步动作，直至任务完成或满足终止条件。
+例如，修复测试失败时，模型可以先调用 `bash` 复现问题，根据报错用 `read` 查看相关源码，再用 `edit` 修改代码并重新运行测试。每次工具返回的结果都会影响下一步决策，直至任务完成或触发停止条件。
 
 ReAct 把上述过程写成推理与行动的交错：每一步依据当前上下文和任务目标选择动作；属于语言空间的动作只更新上下文，属于工具空间的动作作用于环境并换回观察，直到给出结果或达到步数上限 [1]。SWE-agent 把连接模型与计算机的接口称为 Agent-Computer Interface（ACI）。它建立在 Linux shell 之上，把搜索、文件查看、区间编辑和常用命令组织成少量紧凑动作，并要求观察简短且信息密度高；在 SWE-bench 完整测试集（2,294 题）上，定制 ACI 配合 GPT-4 Turbo 达到 12.47% 的 pass@1 [4]。CodeAct 把外部动作写成可执行代码，使单轮动作可以组合多个工具、编写控制流，并依据执行输出与报错继续修改。在 API-Bank 与包含 82 个多工具复合任务的 M3ToolEval 上，`gpt-4-1106-preview` 较次优的文本动作格式取得 20.7 个百分点的绝对成功率提升，达到 74.4%，平均交互轮次同时减少 2.1 轮 [10]。AgentBench 在 8 类交互环境中把步数耗尽记为任务轮次超限，且这是评测模型最主要的失败原因；超过 90% 的此类轨迹在最后 10 轮出现高度重复 [11]。
 
