@@ -1,11 +1,20 @@
+---
+title: 推理框架系统分析
+description: 给出拿到新模型后观察、定位瓶颈并选择优化方向的固定顺序。
+date: 2026-08-27
+tags:
+  - 推理
+draft: true
+---
+
 # 推理框架系统分析（个人学习）
 
 目标：拿到一个新模型，能按固定顺序观察、定位瓶颈、说出优化方向。
 
 这不是 Agent 调优平台笔记，而是给自己一套能讲清楚的分析框架。仓库里相关材料：
 
-- [推理框架负载均衡路由器](../reasoning-lb-router-design.md)
-- [llm-d：EPP 预测调度 Scorer 与 Coordinator](../llm-d-epp-predicted-scorer-and-coordinator.md)
+- [推理框架负载均衡路由器](../reasoning-lb-router/README.md)
+- [llm-d：EPP 预测调度 Scorer 与 Coordinator](../llm-d-epp/README.md)
 - [Mooncake 功能学习计划](../mooncake-learning-plan/README.md)
 - [vLLM KV Connector V1](../kv-connector-v1/README.md)
 - [Mooncake KV Connector 源码学习笔记](../mooncake-kv-connector/README.md)

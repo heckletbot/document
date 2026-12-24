@@ -1,3 +1,12 @@
+---
+title: vLLM Model Runner：V1 和 V2
+description: 对照 Model Runner V1 和 V2 的 persistent batch、异步调度、sampler 和其他特性。
+date: 2026-10-18
+tags:
+  - vLLM
+draft: true
+---
+
 # vLLM Model Runner：V1 和 V2
 
 读 `docs/`。名词用代码里的英文，说明用中文。函数短就贴原码，长就写它做哪几步，并链到 [vLLM `e80b6c6`](https://github.com/vllm-project/vllm/commit/e80b6c642f21fd5b24439825592f5b9ced36add8)。

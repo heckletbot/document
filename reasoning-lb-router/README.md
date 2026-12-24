@@ -1,3 +1,12 @@
+---
+title: 推理框架负载均衡路由器
+description: 对照混合模式和 PD 分离下，负载均衡路由器如何把请求送到 Worker。
+date: 2026-07-07
+tags:
+  - 推理
+draft: true
+---
+
 # 推理框架负载均衡路由器
 
 > PPT 素材：Mermaid + 图下要点

@@ -1,3 +1,12 @@
+---
+title: vLLM 框架学习
+description: 把 Model Runner 与 KV cache 的分配、复用和搬运放在同一组笔记里。
+date: 2026-12-23
+tags:
+  - vLLM
+draft: true
+---
+
 # vLLM 框架学习
 
 这一组笔记把推理框架里两条线放在一起：Worker 上的 Model Runner，以及 Scheduler 侧围绕 KV cache 的分配、复用和搬运。

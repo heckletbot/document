@@ -1,3 +1,12 @@
+---
+title: Agent 系统架构与工程实践
+description: 说明 Agent、LLM 与 Harness 的关系，以及 Agent Loop、Memory、Swarm、Outer Loop 与 Hillclimbing 的分层。
+date: 2026-12-20
+tags:
+  - Agent
+draft: true
+---
+
 # Agent 系统架构与工程实践文档
 
 ## 1. Agent 系统概要

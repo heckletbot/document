@@ -1,3 +1,13 @@
+---
+title: Mooncake KV Connector 源码学习笔记
+description: 把 Mooncake 与 vLLM KV Connector 材料收成一条阅读线，覆盖调用链、地址计算和 Transfer Engine。
+date: 2026-12-14
+tags:
+  - Mooncake
+  - KV cache
+draft: true
+---
+
 # Mooncake KV Connector 源码学习笔记
 
 这份笔记把仓库里已有的 Mooncake 学习和 vLLM KV Connector 材料收成一条阅读线。第四、五、六章是正文，先把普通 Mooncake Connector 的调用链和地址算清，再看 Layerwise，最后才进 Transfer Engine 的通信实现。
