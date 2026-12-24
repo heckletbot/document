@@ -48,7 +48,7 @@
 | 问 | 观察点 |
 |----|--------|
 | 混合还是 PD 分离 | 1 hop vs 2 hop；KV 要不要跨节点 |
-| TP / PP / DP / EP 怎么组合 | 通信集合、切分粒度、专家负载是否均匀。算子和切分原文见 [现场笔记](../notes/README.md) |
+| TP / PP / DP / EP 怎么组合 | 通信集合、切分粒度、专家负载是否均匀。算子和切分原文见 [推理优化](../inference-optimization.md) |
 | Continuous batching 开了没 | Decode 能否把气泡填上 |
 | Prefix / KV cache 策略 | 多轮、系统 prompt 是否本该命中却没命中 |
 

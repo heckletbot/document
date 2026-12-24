@@ -55,7 +55,7 @@ Ascend 上的分层、模式目录、接入路径和验收指标见 [fusion/READ
 - 通信能否与计算 overlap
 - PD 的 KV 传输路径是否走对拓扑
 
-DeepInfer 把 Prefill、Decode、Encoder 的均衡和 EPLB 分开做，KV 放到共享存储后 Prefill 不必追着前缀所在的卡。现场记录见 [DeepInfer 均衡与缓存](../notes/04-deepinfer-balance.md)。
+DeepInfer 的均衡、存储和投机验证写在同一篇 [推理优化](../inference-optimization.md) 里。
 
 ---
 
