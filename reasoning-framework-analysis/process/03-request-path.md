@@ -28,7 +28,7 @@ flowchart LR
 | Decode | 逐步生成、KV 追加 | TPOT；KV 带宽、小 Shape Kernel |
 | KV 传输（PD 时） | P → D | 传输引擎、拓扑、无法 overlap |
 
-仪表盘不够时，至少把 **排队时间、Prefill、Decode、通信** 拆开。TTFT 高不一定是计算慢，可能是队列或调度。更细的打点名见 [现场笔记：推理优化](../notes/03-optimization-practice.md)。
+仪表盘不够时，至少把 **排队时间、Prefill、Decode、通信** 拆开。TTFT 高不一定是计算慢，可能是队列或调度。更细的打点名见 [推理优化](../inference-optimization.md)。
 
 ---
 
