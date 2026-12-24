@@ -1,3 +1,12 @@
+---
+title: Mooncake 功能学习计划
+description: 按概念、Transfer Engine、vLLM KV Connector 和 Mooncake Store 安排 Mooncake 学习顺序。
+date: 2026-08-26
+tags:
+  - Mooncake
+draft: true
+---
+
 # Mooncake 功能学习计划
 
 压缩后的路线：**概念 2 天 → Transfer Engine 与 vLLM KV Connector 共 1 周 → 再学 Mooncake Store**。

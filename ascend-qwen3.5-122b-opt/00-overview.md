@@ -80,7 +80,7 @@ Decode:       ⑩ MTP 零气泡            ⑪ ArgMax 前移     ⑫ AscendC
 
 编号按原文全景图。
 
-五项关键优化单独成文，见 [关键优化.md](关键优化.md)。其余特性只记在本总览，不另开文档。
+五项关键优化单独成文，见 [key-optimizations.md](key-optimizations.md)。其余特性只记在本总览，不另开文档。
 
 ## 其他优化（只在总览）
 

@@ -1,3 +1,13 @@
+---
+title: llm-d：EPP 预测调度 Scorer 与 Coordinator
+description: 整理 llm-d 中 EPP 预测调度如何作为独立 Scorer 实现，以及 Coordinator 的职责。
+date: 2026-08-17
+tags:
+  - 推理
+  - llm-d
+draft: true
+---
+
 # llm-d：EPP 预测调度 Scorer 与 Coordinator
 
 > 基于本地仓库 `D:\docs\llm-d`（[llm-d/llm-d](https://github.com/llm-d/llm-d.git)）的 docs / guides / proposals 整理。  

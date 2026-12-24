@@ -1,3 +1,13 @@
+---
+title: vLLM KV Connector V1
+description: 说明 vLLM V1 的 KV Connector 插件接口，以及如何自己挂一个最小实现。
+date: 2026-11-13
+tags:
+  - vLLM
+  - KV cache
+draft: true
+---
+
 # vLLM KV Connector V1：怎么学、有什么接口、怎么自己写一个
 
 目标：不依赖 Mooncake / NIXL 的传输细节，先把 **vLLM V1 的 KV Connector 插件接口** 学透，并能自己挂一个最小实现。

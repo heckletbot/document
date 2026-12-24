@@ -12,7 +12,7 @@ flowchart LR
   D --> O[Sample / Stream]
 ```
 
-混合模式通常 1 次选路；PD 分离是 Prefill 选路 + Decode 选路，中间多 KV 传输。细节对照 [推理框架负载均衡路由器](../../reasoning-lb-router-design.md)。
+混合模式通常 1 次选路；PD 分离是 Prefill 选路 + Decode 选路，中间多 KV 传输。细节对照 [推理框架负载均衡路由器](../../reasoning-lb-router/README.md)。
 
 ---
 

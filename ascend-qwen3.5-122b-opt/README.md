@@ -1,8 +1,18 @@
+---
+title: 昇腾 Qwen3.5-122B 优化方案
+description: 记录 Qwen3.5-122B 在昇腾上的五项关键优化，以及各项对应的细稿。
+date: 2026-08-26
+tags:
+  - 昇腾
+  - 推理
+draft: true
+---
+
 # 昇腾 Qwen3.5-122B 优化方案
 
 五项关键优化单独成文；其余特性只记在 [00-overview.md](00-overview.md)。
 
-主文：[关键优化.md](关键优化.md)
+主文：[key-optimizations.md](key-optimizations.md)
 
 | # | 优化 | 收益 | 细稿 |
 |---|------|------|------|

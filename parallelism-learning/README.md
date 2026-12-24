@@ -1,3 +1,13 @@
+---
+title: 切分策略学习笔记
+description: 先说明集合通信算子，再对照推理里的 DP、PP、TP、EP、SP 和 CP。
+date: 2026-09-14
+tags:
+  - 推理
+  - 并行
+draft: true
+---
+
 # 切分策略学习笔记
 
 先把集合通信算子钉死，再看推理里常用的六种切分：DP / PP / TP / EP / SP / CP。ZeRO / FSDP 是训练切分，这里不展开。

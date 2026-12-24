@@ -1,3 +1,13 @@
+---
+title: 在 vLLM-Ascend 0.30 上测自己的 Mooncake
+description: 在 vLLM-Ascend 0.30 上先跑通官方 PD 直传，再换成自己编译的 Mooncake。
+date: 2026-11-20
+tags:
+  - Mooncake
+  - 昇腾
+draft: true
+---
+
 # 在 vLLM-Ascend 0.30 上测自己的 Mooncake
 
 目标：在 **vLLM-Ascend v0.30.0**（对齐上游 vLLM v0.30.0）上，先跑通官方 PD 直传，再把进程里的 Mooncake 换成自己编译的那一份，用同一套请求确认传输还在走。
